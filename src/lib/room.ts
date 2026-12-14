@@ -1,0 +1,455 @@
+"use client";
+
+import { INACTIVITY_MS, iceServers } from "./config";
+import { openChannel, type SignalChannel } from "./signal";
+import type { PeerMeta, SessionStatus, ShareItem, Transfer, WireItem } from "./types";
+
+/**
+ * A two-person sharing room. Signalling (presence, SDP, ICE) goes over the
+ * realtime channel; content goes over a WebRTC data channel, device to device.
+ *
+ * Wire protocol on the data channel (JSON strings, plus binary chunks):
+ *   offer     { items: WireItem[] }          sender proposes items
+ *   decide    { accept: id[], reject: id[] } receiver's consent
+ *   start     { id }                         following binary frames belong to id
+ *   end       { id }
+ *   received  { id }                         receiver confirms completion
+ *   abort     { id }
+ * Small, non-file items (links, text, contact cards, locations) are complete
+ * in their metadata. If the direct connection can't be made, those can still
+ * be relayed over signalling; files need the direct channel.
+ */
+
+const CHUNK = 64 * 1024;
+const HIGH_WATER = 4 * 1024 * 1024;
+const RELAY_AFTER_MS = 12000;
+
+export interface RoomSnapshot {
+  status: SessionStatus;
+  me: PeerMeta;
+  peer: PeerMeta | null;
+  transfers: Transfer[];
+  direct: boolean; // data channel open
+  relay: boolean; // falling back to signalling relay for small items
+  error?: string;
+}
+
+type Msg =
+  | { t: "offer"; items: WireItem[] }
+  | { t: "decide"; accept: string[]; reject: string[] }
+  | { t: "start"; id: string }
+  | { t: "end"; id: string }
+  | { t: "received"; id: string }
+  | { t: "abort"; id: string };
+
+interface SignalMsg {
+  from: string;
+  to: string;
+  sdp?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit;
+}
+
+export class Room {
+  private channel: SignalChannel | null = null;
+  private pc: RTCPeerConnection | null = null;
+  private dc: RTCDataChannel | null = null;
+  private listeners = new Set<() => void>();
+  private snap: RoomSnapshot;
+  private outgoing = new Map<string, ShareItem>();
+  private sendQueue: string[] = [];
+  private sending = false;
+  private incoming: { id: string; chunks: ArrayBuffer[]; bytes: number } | null = null;
+  private pendingIce: RTCIceCandidateInit[] = [];
+  /** Signals that arrived before we noticed the peer in presence. */
+  private early: SignalMsg[] = [];
+  private relayTimer: ReturnType<typeof setTimeout> | null = null;
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private closed = false;
+
+  constructor(
+    public readonly code: string,
+    me: Omit<PeerMeta, "joinedAt">,
+  ) {
+    this.snap = {
+      status: "creating",
+      me: { ...me, joinedAt: Date.now() },
+      peer: null,
+      transfers: [],
+      direct: false,
+      relay: false,
+    };
+  }
+
+  // ---- store plumbing (useSyncExternalStore) ----
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+  getSnapshot = () => this.snap;
+  private set(patch: Partial<RoomSnapshot>) {
+    this.snap = { ...this.snap, ...patch };
+    this.snap.status = this.deriveStatus(this.snap);
+    this.listeners.forEach((l) => l());
+  }
+  private deriveStatus(s: RoomSnapshot): SessionStatus {
+    if (["expired", "full", "error", "creating"].includes(s.status)) return s.status;
+    if (!s.peer) return s.transfers.length ? "disconnected" : "waiting";
+    if (!s.direct && !s.relay) return "connecting";
+    if (s.transfers.some((t) => t.status === "transferring" || t.status === "queued")) return "transferring";
+    if (s.transfers.length && s.transfers.every((t) => ["done", "rejected", "failed"].includes(t.status))) return "completed";
+    return "connected";
+  }
+  private updateTransfer(id: string, dir: "in" | "out", patch: Partial<Transfer>) {
+    this.set({
+      transfers: this.snap.transfers.map((t) => (t.item.id === id && t.direction === dir ? { ...t, ...patch } : t)),
+    });
+  }
+
+  // ---- lifecycle ----
+  async join() {
+    try {
+      this.channel = await openChannel(`room:${this.code}`, { presenceKey: this.snap.me.peerId });
+    } catch (e) {
+      this.set({ status: "error", error: (e as Error).message });
+      return;
+    }
+    if (this.closed) return this.channel.close();
+    this.channel.onPresence((peers) => this.onPresence(peers));
+    this.channel.on("signal", (m) => this.onSignal(m));
+    this.channel.on("relay", (m: { to: string; msg: Msg }) => {
+      if (m.to === this.snap.me.peerId) this.onMessage(m.msg);
+    });
+    this.set({ status: "waiting" });
+    this.channel.track(this.snap.me);
+    this.touch();
+  }
+
+  leave() {
+    this.closed = true;
+    this.teardownPeer();
+    this.channel?.close();
+    this.channel = null;
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    for (const t of this.snap.transfers) if (t.blobUrl) URL.revokeObjectURL(t.blobUrl);
+  }
+
+  private touch() {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      this.teardownPeer();
+      this.channel?.close();
+      this.channel = null;
+      this.set({ status: "expired", peer: null });
+    }, INACTIVITY_MS);
+  }
+
+  private onPresence(all: PeerMeta[]) {
+    const me = this.snap.me.peerId;
+    const sorted = [...all].sort((a, b) => a.joinedAt - b.joinedAt || a.peerId.localeCompare(b.peerId));
+    const firstTwo = sorted.slice(0, 2).map((p) => p.peerId);
+    if (sorted.length > 2 && !firstTwo.includes(me)) {
+      // Rooms are strictly two-person; late arrivals are turned away.
+      this.set({ status: "full" });
+      this.leave();
+      return;
+    }
+    const other = sorted.find((p) => p.peerId !== me && firstTwo.includes(p.peerId)) ?? null;
+    const prev = this.snap.peer;
+    if (other?.peerId === prev?.peerId && other?.joinedAt === prev?.joinedAt) return;
+
+    if (prev) this.teardownPeer();
+    this.set({ peer: other });
+    if (other) this.startPeer(other);
+  }
+
+  // ---- WebRTC ----
+  private get polite() {
+    return !!this.snap.peer && this.snap.me.peerId > this.snap.peer.peerId;
+  }
+
+  private startPeer(other: PeerMeta) {
+    const pc = new RTCPeerConnection({ iceServers: iceServers() });
+    this.pc = pc;
+    this.pendingIce = [];
+    pc.onicecandidate = (e) => {
+      if (e.candidate) this.signal({ candidate: e.candidate.toJSON() });
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed") this.enableRelay();
+    };
+    pc.ondatachannel = (e) => this.attachChannel(e.channel);
+
+    if (!this.polite) {
+      // Impolite side (lower id) opens the channel and makes the offer.
+      this.attachChannel(pc.createDataChannel("share", { ordered: true }));
+      void (async () => {
+        await pc.setLocalDescription(await pc.createOffer());
+        this.signal({ sdp: pc.localDescription?.toJSON() });
+      })();
+    }
+    this.relayTimer = setTimeout(() => {
+      if (!this.snap.direct) this.enableRelay();
+    }, RELAY_AFTER_MS);
+    const early = this.early.filter((m) => m.from === other.peerId);
+    this.early = [];
+    void (async () => {
+      for (const m of early) await this.onSignal(m);
+    })();
+  }
+
+  private enableRelay() {
+    if (!this.snap.peer || this.snap.direct) return;
+    this.set({ relay: true });
+    this.flushAutoOffer();
+  }
+
+  private teardownPeer() {
+    if (this.relayTimer) clearTimeout(this.relayTimer);
+    this.dc?.close();
+    this.pc?.close();
+    this.dc = null;
+    this.pc = null;
+    this.incoming = null;
+    this.sending = false;
+    this.sendQueue = [];
+    // Anything mid-flight is now failed; it can be retried after reconnecting.
+    this.set({
+      direct: false,
+      relay: false,
+      transfers: this.snap.transfers.map((t) =>
+        t.status === "transferring" || t.status === "queued" ? { ...t, status: "failed" } : t,
+      ),
+    });
+  }
+
+  private signal(data: { sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit }) {
+    if (!this.snap.peer) return;
+    this.channel?.send("signal", { from: this.snap.me.peerId, to: this.snap.peer.peerId, ...data });
+  }
+
+  private async onSignal(m: SignalMsg) {
+    if (m.to !== this.snap.me.peerId) return;
+    if (m.from !== this.snap.peer?.peerId || !this.pc) {
+      this.early.push(m);
+      if (this.early.length > 50) this.early.shift();
+      return;
+    }
+    const pc = this.pc;
+    try {
+      if (m.sdp) {
+        await pc.setRemoteDescription(m.sdp);
+        if (m.sdp.type === "offer") {
+          await pc.setLocalDescription(await pc.createAnswer());
+          this.signal({ sdp: pc.localDescription?.toJSON() });
+        }
+        for (const c of this.pendingIce.splice(0)) await pc.addIceCandidate(c);
+      } else if (m.candidate) {
+        if (pc.remoteDescription) await pc.addIceCandidate(m.candidate);
+        else this.pendingIce.push(m.candidate);
+      }
+    } catch (e) {
+      console.warn("signal error", e);
+    }
+  }
+
+  private attachChannel(dc: RTCDataChannel) {
+    this.dc = dc;
+    dc.binaryType = "arraybuffer";
+    dc.bufferedAmountLowThreshold = 1024 * 1024;
+    dc.onopen = () => {
+      if (this.relayTimer) clearTimeout(this.relayTimer);
+      this.set({ direct: true, relay: false });
+      this.flushAutoOffer();
+    };
+    dc.onclose = () => {
+      if (this.dc === dc) this.set({ direct: false });
+    };
+    dc.onmessage = (e) => {
+      if (typeof e.data === "string") this.onMessage(JSON.parse(e.data) as Msg);
+      else this.onChunk(e.data as ArrayBuffer);
+    };
+  }
+
+  private send(msg: Msg) {
+    if (this.dc?.readyState === "open") this.dc.send(JSON.stringify(msg));
+    else if (this.snap.relay && this.snap.peer)
+      this.channel?.send("relay", { to: this.snap.peer.peerId, msg });
+  }
+
+  get canSendFiles() {
+    return this.dc?.readyState === "open";
+  }
+
+  // ---- sending ----
+  private autoOffer: ShareItem[] = [];
+
+  /** Queue items to offer as soon as we're connected. */
+  offerWhenReady(items: ShareItem[]) {
+    this.autoOffer.push(...items);
+    this.flushAutoOffer();
+  }
+
+  private flushAutoOffer() {
+    if (!this.snap.peer || (!this.snap.direct && !this.snap.relay) || !this.autoOffer.length) return;
+    const items = this.autoOffer.splice(0);
+    this.offer(items);
+  }
+
+  offer(items: ShareItem[]) {
+    if (!items.length) return;
+    const fresh = items.map((i) => ({ ...i, id: this.outgoing.has(i.id) ? `${i.id}-${Date.now()}` : i.id }));
+    const sendable = fresh.filter((i) => i.kind !== "file" || this.canSendFiles);
+    const blocked = fresh.filter((i) => !sendable.includes(i));
+    for (const i of fresh) this.outgoing.set(i.id, i);
+    this.set({
+      transfers: [
+        ...this.snap.transfers,
+        ...sendable.map((i) => ({ item: wire(i), direction: "out" as const, status: "awaiting" as const, progress: 0, at: Date.now() })),
+        ...blocked.map((i) => ({ item: wire(i), direction: "out" as const, status: "failed" as const, progress: 0, at: Date.now() })),
+      ],
+    });
+    if (sendable.length) this.send({ t: "offer", items: sendable.map(wire) });
+    this.touch();
+  }
+
+  retry(id: string) {
+    const item = this.outgoing.get(id);
+    if (!item) return;
+    this.set({ transfers: this.snap.transfers.filter((t) => !(t.item.id === id && t.direction === "out")) });
+    this.outgoing.delete(id);
+    this.offer([item]);
+  }
+
+  private async pump() {
+    if (this.sending) return;
+    this.sending = true;
+    try {
+      while (this.sendQueue.length) {
+        const id = this.sendQueue.shift()!;
+        const item = this.outgoing.get(id);
+        const dc = this.dc;
+        if (!item?.file || !dc || dc.readyState !== "open") {
+          this.updateTransfer(id, "out", { status: "failed" });
+          continue;
+        }
+        this.updateTransfer(id, "out", { status: "transferring" });
+        dc.send(JSON.stringify({ t: "start", id } satisfies Msg));
+        const file = item.file;
+        let offset = 0;
+        let lastUi = 0;
+        while (offset < file.size) {
+          if (dc.readyState !== "open") throw new Error("channel closed");
+          if (dc.bufferedAmount > HIGH_WATER) {
+            await new Promise<void>((r) => {
+              dc.onbufferedamountlow = () => {
+                dc.onbufferedamountlow = null;
+                r();
+              };
+            });
+          }
+          const buf = await file.slice(offset, offset + CHUNK).arrayBuffer();
+          dc.send(buf);
+          offset += buf.byteLength;
+          const now = performance.now();
+          if (now - lastUi > 80) {
+            lastUi = now;
+            this.updateTransfer(id, "out", { progress: offset / file.size });
+            this.touch();
+          }
+        }
+        dc.send(JSON.stringify({ t: "end", id } satisfies Msg));
+        this.updateTransfer(id, "out", { progress: 1 });
+      }
+    } catch {
+      /* teardownPeer marks in-flight items failed */
+    } finally {
+      this.sending = false;
+    }
+  }
+
+  // ---- receiving ----
+  decide(accept: string[], reject: string[]) {
+    const now = this.snap.transfers.map((t) => {
+      if (t.direction !== "in") return t;
+      if (accept.includes(t.item.id))
+        return { ...t, status: t.item.kind === "file" ? ("queued" as const) : ("done" as const), progress: t.item.kind === "file" ? 0 : 1 };
+      if (reject.includes(t.item.id)) return { ...t, status: "rejected" as const };
+      return t;
+    });
+    this.set({ transfers: now });
+    this.send({ t: "decide", accept, reject });
+    this.touch();
+  }
+
+  private onMessage(msg: Msg) {
+    this.touch();
+    switch (msg.t) {
+      case "offer":
+        this.set({
+          transfers: [
+            ...this.snap.transfers,
+            ...msg.items.map((item) => ({ item, direction: "in" as const, status: "pending" as const, progress: 0, at: Date.now() })),
+          ],
+        });
+        navigator.vibrate?.([30, 40, 30]);
+        break;
+      case "decide":
+        for (const id of msg.reject) this.updateTransfer(id, "out", { status: "rejected" });
+        for (const id of msg.accept) {
+          const item = this.outgoing.get(id);
+          if (item?.kind === "file") {
+            this.updateTransfer(id, "out", { status: "queued" });
+            this.sendQueue.push(id);
+          } else {
+            this.updateTransfer(id, "out", { status: "done", progress: 1 });
+          }
+        }
+        void this.pump();
+        break;
+      case "start":
+        this.incoming = { id: msg.id, chunks: [], bytes: 0 };
+        this.updateTransfer(msg.id, "in", { status: "transferring", progress: 0 });
+        break;
+      case "end": {
+        const inc = this.incoming;
+        if (!inc || inc.id !== msg.id) break;
+        const t = this.snap.transfers.find((x) => x.item.id === msg.id && x.direction === "in");
+        const blob = new Blob(inc.chunks, { type: t?.item.mime || "application/octet-stream" });
+        this.incoming = null;
+        const ok = !t?.item.size || blob.size === t.item.size;
+        this.updateTransfer(msg.id, "in", ok ? { status: "done", progress: 1, blobUrl: URL.createObjectURL(blob) } : { status: "failed" });
+        if (ok) this.send({ t: "received", id: msg.id });
+        navigator.vibrate?.(20);
+        break;
+      }
+      case "received":
+        this.updateTransfer(msg.id, "out", { status: "done", progress: 1 });
+        break;
+      case "abort":
+        this.updateTransfer(msg.id, "in", { status: "failed" });
+        if (this.incoming?.id === msg.id) this.incoming = null;
+        break;
+    }
+  }
+
+  private lastChunkUi = 0;
+  private onChunk(buf: ArrayBuffer) {
+    const inc = this.incoming;
+    if (!inc) return;
+    inc.chunks.push(buf);
+    inc.bytes += buf.byteLength;
+    const now = performance.now();
+    if (now - this.lastChunkUi > 80) {
+      this.lastChunkUi = now;
+      const t = this.snap.transfers.find((x) => x.item.id === inc.id && x.direction === "in");
+      if (t?.item.size) this.updateTransfer(inc.id, "in", { progress: inc.bytes / t.item.size });
+      this.touch();
+    }
+  }
+}
+
+export function wire(item: ShareItem): WireItem {
+  const { file: _file, ...rest } = item;
+  void _file;
+  return rest;
+}
