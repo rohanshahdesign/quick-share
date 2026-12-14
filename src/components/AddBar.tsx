@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { contactItem, getLocation, itemFromText, itemsFromFiles, locationItem } from "@/lib/items";
+import { nudgeAfterPaste } from "@/lib/install";
 import { contactFromProfile, getProfile } from "@/lib/profile";
 import type { ShareItem } from "@/lib/types";
 import { IconCard, IconClipboard, IconFile, IconPhoto, IconPin, IconText } from "./Icons";
@@ -30,8 +31,10 @@ export function AddBar({ onAdd, compact }: { onAdd: (items: ShareItem[]) => void
     try {
       const text = await navigator.clipboard.readText();
       const item = itemFromText(text);
-      if (item) onAdd([item]);
-      else toast("Clipboard is empty");
+      if (item) {
+        onAdd([item]);
+        nudgeAfterPaste();
+      } else toast("Clipboard is empty");
     } catch {
       setSheet(true);
     }

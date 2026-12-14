@@ -10,6 +10,7 @@ import { Problem } from "@/components/Problem";
 import { QrCode } from "@/components/QrCode";
 import { Toaster, toast } from "@/components/Toast";
 import { tabPeerId, isValidCode } from "@/lib/id";
+import { markShared } from "@/lib/install";
 import { handleUrl, mapsUrl, safeHref, toVCard } from "@/lib/items";
 import { haptic } from "@/lib/motion";
 import { getProfile } from "@/lib/profile";
@@ -53,6 +54,10 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
   const outgoing = s.transfers.filter((t) => t.direction === "out").sort((a, b) => b.at - a.at);
   const pending = incoming.filter((t) => t.status === "pending");
   const live = !!s.peer && (s.direct || s.relay);
+  const anyDone = s.transfers.some((t) => t.status === "done");
+  useEffect(() => {
+    if (anyDone) markShared();
+  }, [anyDone]);
 
   if (s.status === "expired") return <Problem title="Session expired" body="It was idle for 5 minutes, so it was closed and cleaned up." />;
   if (s.status === "full") return <Problem title="This session is full" body="Sessions are just between two people. Ask them to tap phones with you instead." />;

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AddBar } from "@/components/AddBar";
 import { Avatar } from "@/components/Avatar";
 import { IconPhones, IconQr, IconScan, IconX } from "@/components/Icons";
+import { InstallCard } from "@/components/InstallCard";
 import { ItemCard } from "@/components/ItemCard";
 import { Toaster, toast } from "@/components/Toast";
 import { BumpLobby } from "@/lib/bump";
@@ -182,6 +183,7 @@ export default function Home() {
 
       {/* Tray */}
       <section className="space-y-3">
+        <InstallCard />
         <div className="flex items-baseline justify-between">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-mute">
             {items.length ? `Ready to share · ${items.length}` : "What do you want to share?"}

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { SwRegister } from "@/components/SwRegister";
 import { DEMO_MODE } from "@/lib/config";
+import { INSTALL_CAPTURE_SCRIPT } from "@/lib/install";
 
 export const metadata: Metadata = {
   title: "Tap — share anything by touching phones",
@@ -21,6 +22,9 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: INSTALL_CAPTURE_SCRIPT }} />
+      </head>
       <body className="glow antialiased">
         {DEMO_MODE && (
           <div className="bg-amber-500/15 px-4 py-1.5 text-center text-[11px] text-amber-200">
