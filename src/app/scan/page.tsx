@@ -99,7 +99,7 @@ export default function Scan() {
         <span className="label">Scan</span>
       </header>
       <h1 className="mt-6 text-[40px] font-medium leading-[0.95] tracking-[-0.055em]">
-        Point at <em className="font-serif font-normal">their</em> code.
+        Point at their code.
       </h1>
       <div className="relative mt-7 aspect-square w-full overflow-hidden rounded-[28px] bg-black ring-1 ring-line">
         <video ref={video} playsInline muted className="h-full w-full object-cover" />

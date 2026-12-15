@@ -91,11 +91,11 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
           <h1 className="text-[40px] font-medium leading-[0.95] tracking-[-0.055em]">
             {s.transfers.length ? (
               <>
-                They <em className="font-serif font-normal">left</em>.
+                They left.
               </>
             ) : (
               <>
-                Waiting for <em className="font-serif font-normal">someone</em>.
+                Waiting for <span className="text-faint">someone.</span>
               </>
             )}
           </h1>

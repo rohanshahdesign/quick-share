@@ -22,7 +22,6 @@ type Phase = "connecting" | "ready" | "matching" | "none" | "ambiguous" | "faile
 type Sensor = "unknown" | "on" | "needs-permission" | "off";
 type Point = { x: number; y: number };
 
-const em = (s: string) => <em className="font-serif text-[1.08em] font-normal tracking-[-0.02em]">{s}</em>;
 const dim = (s: ReactNode) => <span className="text-faint">{s}</span>;
 
 export default function Home() {
@@ -149,7 +148,7 @@ export default function Home() {
       case "connecting":
         return { label: "Warming up", live: false, headline: <>Getting {dim("ready…")}</> };
       case "matching":
-        return { label: "Matching", live: true, headline: <>Finding the {em("other")} phone…</> };
+        return { label: "Matching", live: true, headline: <>Finding the other {dim("phone…")}</> };
       case "paired":
         return { label: "Connected", live: true, headline: <>Connected.</> };
       case "none":
@@ -162,10 +161,10 @@ export default function Home() {
         return { label: "Offline", live: false, headline: <>Offline. {dim("Check your connection.")}</> };
       default:
         return sensor === "on"
-          ? { label: "Listening for a tap", live: true, headline: <>Bring phones {em("together")}, then tap.</> }
+          ? { label: "Listening for a tap", live: true, headline: <>Bring phones together, {dim("then tap.")}</> }
           : sensor === "needs-permission"
-            ? { label: "Ready", live: true, headline: <>Tap the circle to {em("begin")}.</> }
-            : { label: "Ready", live: true, headline: <>Both tap the circle {em("together")}.</> };
+            ? { label: "Ready", live: true, headline: <>Tap the circle {dim("to begin.")}</> }
+            : { label: "Ready", live: true, headline: <>Both tap the circle {dim("together.")}</> };
     }
   })();
 
@@ -205,17 +204,17 @@ export default function Home() {
           >
             {phase !== "offline" && (
               <>
-                <span className={`ring absolute inset-0 rounded-full border border-paper/25 ${phase === "matching" ? "ring-fast" : ""}`} />
-                <span className={`ring ring-2 absolute inset-0 rounded-full border border-paper/20 ${phase === "matching" ? "ring-fast" : ""}`} />
-                <span className={`ring ring-3 absolute inset-0 rounded-full border border-paper/15 ${phase === "matching" ? "ring-fast" : ""}`} />
+                <span className={`ring absolute inset-0 rounded-full border border-signal/50 ${phase === "matching" ? "ring-fast" : ""}`} />
+                <span className={`ring ring-2 absolute inset-0 rounded-full border border-signal/35 ${phase === "matching" ? "ring-fast" : ""}`} />
+                <span className={`ring ring-3 absolute inset-0 rounded-full border border-signal/25 ${phase === "matching" ? "ring-fast" : ""}`} />
               </>
             )}
             <span
               className={`absolute inset-0 rounded-full transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                phase === "paired" ? "bg-signal" : phase === "offline" ? "bg-raised" : "bg-paper"
+                phase === "paired" ? "bg-paper" : phase === "offline" ? "bg-raised" : "bg-signal"
               } ${phase === "matching" ? "scale-[0.9]" : "scale-100"}`}
             />
-            <span className={`relative font-mono text-[13px] font-medium uppercase tracking-[0.14em] ${phase === "offline" ? "text-mute" : "text-ink"}`}>{orbLabel}</span>
+            <span className={`relative font-mono text-[13px] font-medium uppercase tracking-[0.14em] ${phase === "offline" ? "text-mute" : phase === "paired" ? "text-ink" : "text-white"}`}>{orbLabel}</span>
           </button>
         </section>
 

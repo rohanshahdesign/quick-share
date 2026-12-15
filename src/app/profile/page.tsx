@@ -40,7 +40,7 @@ export default function ProfilePage() {
       </header>
 
       <h1 className="mt-6 text-[40px] font-medium leading-[0.95] tracking-[-0.055em]">
-        Your <em className="font-serif font-normal">card</em>.
+        Your card.
       </h1>
       <p className="mt-2 text-[14px] text-mute">What people get when you share it. Stored only on this phone.</p>
 

@@ -68,9 +68,9 @@ export function AddBar({ onAdd, compact }: { onAdd: (items: ShareItem[]) => void
             key={key}
             onClick={run}
             disabled={busy === key || (key === "media" && busy === "files")}
-            className="flex min-w-[74px] shrink-0 flex-col items-start gap-5 rounded-2xl bg-surface px-3 pb-2.5 pt-3 text-[12.5px] font-medium tracking-[-0.01em] text-paper ring-1 ring-line transition active:scale-95 active:bg-raised disabled:opacity-40"
+            className="flex min-w-[78px] shrink-0 flex-col items-center justify-center gap-2 rounded-2xl bg-surface px-3 py-3.5 text-center text-[12.5px] font-medium tracking-[-0.01em] text-paper ring-1 ring-line transition active:scale-95 active:bg-raised disabled:opacity-40"
           >
-            <Icon width={19} height={19} strokeWidth={1.6} />
+            <Icon width={21} height={21} strokeWidth={1.7} className="text-signal" />
             {label}
           </button>
         ))}

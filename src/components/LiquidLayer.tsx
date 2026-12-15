@@ -110,8 +110,8 @@ function Wave({ r, displace }: { r: Ripple; displace: boolean }) {
           className="absolute rounded-full will-change-transform"
           style={{
             ...box,
-            // Specular rim + a faint signal-colour inner edge, like light caught in glass.
-            boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.55), inset 0 0 28px rgba(255,255,255,0.10), inset 0 -2px 18px rgba(255,90,31,0.16)",
+            // Specular rim + a faint brand-blue inner edge, like light caught in glass.
+            boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.55), inset 0 0 28px rgba(255,255,255,0.10), inset 0 -2px 18px rgba(45,107,255,0.22)",
           }}
         />,
       ])}
