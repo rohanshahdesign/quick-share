@@ -65,7 +65,7 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
 
   const statusLabel = statusText(s);
   return (
-    <div className="enter flex flex-1 flex-col">
+    <div className="flex flex-1 flex-col">
       <header className="flex items-center gap-3 py-2">
         <button onClick={onLeave} className="btn btn-ghost h-10 w-10 shrink-0" aria-label="Leave session">
           <IconArrowLeft width={19} height={19} />

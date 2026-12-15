@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import { LiquidLayer } from "@/components/LiquidLayer";
 import { SwRegister } from "@/components/SwRegister";
 import { DEMO_MODE } from "@/lib/config";
 import { INSTALL_CAPTURE_SCRIPT } from "@/lib/install";
@@ -39,7 +38,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <main className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-5 pb-[max(env(safe-area-inset-bottom),1.25rem)] pt-[max(env(safe-area-inset-top),0.75rem)]">
           {children}
         </main>
-        <LiquidLayer />
         <SwRegister />
       </body>
     </html>

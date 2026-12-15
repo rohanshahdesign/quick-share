@@ -14,13 +14,17 @@ import { BumpLobby } from "@/lib/bump";
 import { tabPeerId } from "@/lib/id";
 import { haptic, motionSupported, onBump, probeMotion, requestMotionPermission, type BumpInfo } from "@/lib/motion";
 import { useProfile } from "@/lib/profile";
-import { centerOf, edgePoint, ripple, SWEEP_COVER_MS } from "@/lib/ripple";
+import { sweepFrom, sweepPage, warmSweep, type SweepFrom } from "@/components/liquid-glass/glass-sweep";
+import { edgePoint, sideOf } from "@/lib/edge";
 import { createSession } from "@/lib/sessions";
 import { tray, useTray } from "@/lib/tray";
 
 type Phase = "connecting" | "ready" | "matching" | "none" | "ambiguous" | "failed" | "paired" | "offline";
 type Sensor = "unknown" | "on" | "needs-permission" | "off";
 type Point = { x: number; y: number };
+
+/** The wave's four colours, back to front: deep, vivid, light, pale (brand blue). */
+const WAVE = ["#1d2f6b", "#4f74e8", "#7c9eff", "#d4deff"];
 
 const dim = (s: ReactNode) => <span className="text-faint">{s}</span>;
 
@@ -31,7 +35,6 @@ export default function Home() {
   const [phase, setPhase] = useState<Phase>("connecting");
   const [sensor, setSensor] = useState<Sensor>("unknown");
   const [message, setMessage] = useState<string>("");
-  const [leaving, setLeaving] = useState(false);
   const [debug, setDebug] = useState<BumpInfo | null>(null);
   const debugOn = useRef(false);
   const lobby = useRef<BumpLobby | null>(null);
@@ -60,21 +63,46 @@ export default function Home() {
     };
   }, []);
 
-  /** origin: where the touch happened, so the ripple starts there. */
+  // Warm the sweep's shaders and the session route while idle, so the
+  // first turn doesn't drop frames mid-gesture.
+  useEffect(() => {
+    router.prefetch("/s/warmup0000000");
+    const stop = orb.current ? warmSweep(orb.current, "center") : () => {};
+    return () => stop();
+  }, [router]);
+
+  /**
+   * where: the edge the other phone touched (a wave from that side), or the
+   * circle for an on-screen tap (a ring from under it). The page holds still
+   * while we pair, then the wave gathers and turns it into the session.
+   */
   const doBump = useCallback(
-    async (origin: Point) => {
+    async (where: { from: SweepFrom; at: Point } | "orb") => {
       const l = lobby.current;
       if (!l?.connected) return;
       haptic(12);
-      ripple(origin, "contact");
       setPhase("matching");
-      const res = await l.bump();
-      if (res.type === "paired") {
+      const pairing = l.bump();
+      let target = "";
+      const work = pairing.then((r) => {
+        if (r.type !== "paired") throw r; // the page is let go, nothing turns
+        target = `/s/${r.code}`;
+        router.prefetch(target);
         haptic([30, 40, 70]);
         setPhase("paired");
-        ripple(origin, "sweep");
-        setLeaving(true);
-        setTimeout(() => router.push(`/s/${res.code}`), SWEEP_COVER_MS);
+      });
+      // The new page must be there when change resolves (it waits up to 200 ms).
+      const change = () => {
+        router.push(target);
+        return new Promise((r) => setTimeout(r, 180));
+      };
+      const base = where === "orb" ? sweepFrom(orb.current!, "center") : { from: where.from, at: where.at };
+      const played = sweepPage({ ...base, colors: WAVE, work, change });
+      work.catch(() => {});
+
+      const res = await pairing;
+      if (res.type === "paired") {
+        if (!played) router.push(`/s/${res.code}`); // no WebGL / view transitions / reduced motion
         return;
       }
       if (res.type === "failed" && res.reason === "busy") return;
@@ -89,7 +117,7 @@ export default function Home() {
   const onPhysicalBump = useCallback(
     (info: BumpInfo) => {
       if (debugOn.current) setDebug(info);
-      void doBump(edgePoint(info.contact));
+      void doBump({ from: sideOf(info.contact), at: edgePoint(info.contact) });
     },
     [doBump],
   );
@@ -131,7 +159,7 @@ export default function Home() {
         stopMotion.current = onBump(onPhysicalBump);
       }
     }
-    void doBump(centerOf(orb.current));
+    void doBump("orb");
   }
 
   async function showQr() {
@@ -173,7 +201,7 @@ export default function Home() {
 
   return (
     <>
-      <div className={`flex flex-1 flex-col ${leaving ? "recede" : ""}`}>
+      <div className="flex flex-1 flex-col">
         <header className="flex items-center justify-between py-2">
           <Wordmark />
           <Link href="/profile" className="btn btn-ghost py-1 pl-1 pr-3 text-[13px]" aria-label="Edit your profile">

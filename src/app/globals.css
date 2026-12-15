@@ -172,18 +172,6 @@ body {
   animation: enter 0.7s var(--ease-out-expo) both;
 }
 
-/* Home recedes once the sweep has rolled across it (the glass needs
-   something to refract on the way). */
-.recede {
-  transform: scale(0.965);
-  opacity: 0;
-  filter: blur(4px);
-  transition:
-    transform 0.8s var(--ease-out-expo) 0.3s,
-    opacity 0.55s ease 0.5s,
-    filter 0.55s ease 0.45s;
-}
-
 @keyframes sheet {
   from {
     transform: translateY(100%);
