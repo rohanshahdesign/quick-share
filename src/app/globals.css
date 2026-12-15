@@ -2,7 +2,8 @@
 
 /*
  * Tap design tokens
- * Ink-black canvas, off-white type, one brand blue for action and live states.
+ * Ink-black canvas, off-white type, a soft brand blue used only on the
+ * main circle, live dots and progress.
  * Hairlines instead of boxes, mono for metadata, no gradients.
  */
 @theme {
@@ -14,13 +15,13 @@
   --color-paper: #f1f0ec;
   --color-mute: #8d8c87;
   --color-faint: #5a5955;
-  --color-signal: #2d6bff;
+  --color-signal: #7c9eff;
   --color-ok: #9be15d;
   --color-bad: #ff6b5b;
 
   /* Back-compat aliases used across components */
   --color-panel: #131313;
-  --color-accent: #2d6bff;
+  --color-accent: #7c9eff;
 
   --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", monospace;
@@ -47,7 +48,7 @@ body {
 
 ::selection {
   background: var(--color-signal);
-  color: #fff;
+  color: var(--color-ink);
 }
 
 /* Film grain: texture without colour. */
@@ -88,8 +89,8 @@ body {
   transform: scale(0.97);
 }
 .btn-primary {
-  background: var(--color-signal);
-  color: #fff;
+  background: var(--color-paper);
+  color: var(--color-ink);
 }
 .btn-ghost {
   box-shadow: inset 0 0 0 1px var(--color-line-strong);

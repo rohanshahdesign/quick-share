@@ -119,7 +119,7 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
           {pending.length > 0 && (
             <section className="pop space-y-2">
               <div className="flex items-baseline justify-between">
-                <span className="label flex items-center gap-2 !text-signal">
+                <span className="label flex items-center gap-2 !text-paper">
                   <span className="live-dot h-1.5 w-1.5 rounded-full bg-signal" />
                   Incoming · {String(pending.length).padStart(2, "0")}
                 </span>
@@ -134,7 +134,7 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
                   </div>
                 )}
               </div>
-              <div className="space-y-2 rounded-[20px] p-1 ring-1 ring-signal/50">
+              <div className="space-y-2 rounded-[20px] p-1 ring-1 ring-line-strong">
                 {pending.map((t) => (
                   <ItemCard
                     key={t.item.id}
@@ -288,7 +288,7 @@ function TransferBadge({ t, onRetry }: { t: Transfer; onRetry?: (id: string) => 
     case "queued":
       return <span className={`${pill} text-mute ring-1 ring-line`}>Queued</span>;
     case "transferring":
-      return <span className={`${pill} tabular-nums text-signal ring-1 ring-signal/40`}>{Math.round(t.progress * 100)}%</span>;
+      return <span className={`${pill} tabular-nums text-paper ring-1 ring-line-strong`}>{Math.round(t.progress * 100)}%</span>;
     case "done":
       return (
         <span className={`${pill} flex items-center gap-1 text-ok ring-1 ring-ok/30`}>

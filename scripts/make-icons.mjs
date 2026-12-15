@@ -11,7 +11,7 @@ const svg = (pad) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 5
   <g transform="translate(256 256) scale(${1 - pad}) translate(-256 -256)">
     <rect x="118" y="132" width="134" height="248" rx="30" fill="#f1f0ec" transform="rotate(-8 252 256)"/>
     <rect x="260" y="132" width="134" height="248" rx="30" fill="none" stroke="#f1f0ec" stroke-width="16" transform="rotate(8 260 256)"/>
-    <circle cx="256" cy="256" r="22" fill="#2d6bff"/>
+    <circle cx="256" cy="256" r="22" fill="#7c9eff"/>
   </g></svg>`;
 
 const browser = await chromium.launch();

@@ -204,9 +204,9 @@ export default function Home() {
           >
             {phase !== "offline" && (
               <>
-                <span className={`ring absolute inset-0 rounded-full border border-signal/50 ${phase === "matching" ? "ring-fast" : ""}`} />
-                <span className={`ring ring-2 absolute inset-0 rounded-full border border-signal/35 ${phase === "matching" ? "ring-fast" : ""}`} />
-                <span className={`ring ring-3 absolute inset-0 rounded-full border border-signal/25 ${phase === "matching" ? "ring-fast" : ""}`} />
+                <span className={`ring absolute inset-0 rounded-full border border-signal/30 ${phase === "matching" ? "ring-fast" : ""}`} />
+                <span className={`ring ring-2 absolute inset-0 rounded-full border border-signal/20 ${phase === "matching" ? "ring-fast" : ""}`} />
+                <span className={`ring ring-3 absolute inset-0 rounded-full border border-signal/12 ${phase === "matching" ? "ring-fast" : ""}`} />
               </>
             )}
             <span
@@ -214,7 +214,7 @@ export default function Home() {
                 phase === "paired" ? "bg-paper" : phase === "offline" ? "bg-raised" : "bg-signal"
               } ${phase === "matching" ? "scale-[0.9]" : "scale-100"}`}
             />
-            <span className={`relative font-mono text-[13px] font-medium uppercase tracking-[0.14em] ${phase === "offline" ? "text-mute" : phase === "paired" ? "text-ink" : "text-white"}`}>{orbLabel}</span>
+            <span className={`relative font-mono text-[13px] font-medium uppercase tracking-[0.14em] ${phase === "offline" ? "text-mute" : "text-ink"}`}>{orbLabel}</span>
           </button>
         </section>
 

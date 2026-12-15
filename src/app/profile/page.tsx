@@ -159,9 +159,9 @@ function Switch({ on, onClick, label }: { on: boolean; onClick: () => void; labe
       aria-checked={on}
       aria-label={label}
       onClick={onClick}
-      className={`relative h-7 w-12 shrink-0 rounded-full transition ${on ? "bg-signal" : "bg-raised ring-1 ring-line"}`}
+      className={`relative h-7 w-12 shrink-0 rounded-full transition ${on ? "bg-paper" : "bg-raised ring-1 ring-line"}`}
     >
-      <span className={`absolute top-1 h-5 w-5 rounded-full bg-paper transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${on ? "left-6" : "left-1"}`} />
+      <span className={`absolute top-1 h-5 w-5 rounded-full transition-all duration-300 ${on ? "bg-ink" : "bg-paper"} ease-[cubic-bezier(0.16,1,0.3,1)] ${on ? "left-6" : "left-1"}`} />
     </button>
   );
 }
