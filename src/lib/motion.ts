@@ -32,7 +32,45 @@ export async function requestMotionPermission(): Promise<boolean> {
   return motionSupported();
 }
 
-export function onBump(cb: (strength: number) => void, opts: BumpOptions = {}): () => void {
+/**
+ * Where the other phone touched us, as a unit vector in *screen* space
+ * (x → right, y → down), corrected for screen rotation.
+ *
+ * Physics: on contact the phone is pushed away from the side that was hit
+ * (and a phone moving toward the other is braked), so the acceleration spike
+ * points away from the contact edge. The contact edge is the opposite way.
+ */
+export interface BumpInfo {
+  strength: number;
+  contact: { x: number; y: number };
+}
+
+/**
+ * Platforms disagree on the sign of DeviceMotion axes. Calibrate on real
+ * devices with /?debug: set to -1 if ripples start on the wrong edge.
+ */
+const AXIS_SIGN = (() => {
+  if (typeof navigator === "undefined") return 1;
+  const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  return iOS ? -1 : 1;
+})();
+
+function toScreen(dx: number, dy: number): { x: number; y: number } {
+  // Device frame: x → right, y → up (toward the top of the screen).
+  let x = dx;
+  let y = -dy;
+  const angle = (screen.orientation?.angle ?? (window as any).orientation ?? 0) as number;
+  const r = ((angle % 360) + 360) % 360;
+  // Rotate the device frame into the current screen frame.
+  // angle 90 = device turned counter-clockwise (top of phone points left).
+  if (r === 90) [x, y] = [y, -x];
+  else if (r === 180) [x, y] = [-x, -y];
+  else if (r === 270) [x, y] = [-y, x];
+  const len = Math.hypot(x, y) || 1;
+  return { x: x / len, y: y / len };
+}
+
+export function onBump(cb: (info: BumpInfo) => void, opts: BumpOptions = {}): () => void {
   const threshold = opts.threshold ?? 13;
   const quietLevel = opts.quietLevel ?? 4.5;
   const cooldown = opts.cooldownMs ?? 1500;
@@ -68,7 +106,8 @@ export function onBump(cb: (strength: number) => void, opts: BumpOptions = {}): 
       const avg = quiet.reduce((s, v) => s + v, 0) / quiet.length;
       if (avg < quietLevel) {
         last = now;
-        cb(m);
+        // Contact is opposite to the in-plane spike; z (out of screen) is ignored.
+        cb({ strength: m, contact: toScreen(-x * AXIS_SIGN, -y * AXIS_SIGN) });
       }
     }
     history.push(m);

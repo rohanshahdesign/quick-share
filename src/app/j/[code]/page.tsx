@@ -35,10 +35,10 @@ export default function Join() {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-4">
         <div className="relative h-16 w-16">
-          <span className="ring ring-fast absolute inset-0 rounded-full border border-accent" />
-          <span className="absolute inset-3 rounded-full bg-gradient-to-br from-accent to-accent2" />
+          <span className="ring ring-fast absolute inset-0 rounded-full border border-paper/40" />
+          <span className="absolute inset-3 rounded-full bg-paper" />
         </div>
-        <p className="text-white/80">Joining…</p>
+        <p className="label">Joining</p>
       </div>
     );
   const [title, body] = COPY[result];

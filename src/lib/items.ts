@@ -19,17 +19,17 @@ export function hostOf(url: string): string {
   }
 }
 
-/** Recognises well-known sources so links get a friendly label. */
-export function linkSource(url: string): { label: string; tone: string } {
+/** Recognises well-known sources so links get a friendly label and a short tag. */
+export function linkSource(url: string): { label: string; short: string } {
   const h = hostOf(url);
-  if (/instagram\.com$/.test(h)) return { label: /\/reel/.test(url) ? "Instagram reel" : "Instagram post", tone: "from-pink-500 to-orange-400" };
-  if (/(youtube\.com|youtu\.be)$/.test(h)) return { label: "YouTube", tone: "from-red-600 to-red-400" };
-  if (/(twitter\.com|x\.com)$/.test(h)) return { label: "Post on X", tone: "from-neutral-700 to-neutral-500" };
-  if (/tiktok\.com$/.test(h)) return { label: "TikTok", tone: "from-cyan-400 to-pink-500" };
-  if (/spotify\.com$/.test(h)) return { label: "Spotify", tone: "from-green-600 to-green-400" };
-  if (/linkedin\.com$/.test(h)) return { label: "LinkedIn", tone: "from-sky-700 to-sky-500" };
-  if (/(maps\.google\.|google\.[a-z.]+\/maps|maps\.app\.goo\.gl)/.test(url)) return { label: "Place", tone: "from-emerald-600 to-lime-400" };
-  return { label: h, tone: "from-violet-600 to-indigo-500" };
+  if (/instagram\.com$/.test(h)) return { label: /\/reel/.test(url) ? "Instagram reel" : "Instagram post", short: "IG" };
+  if (/(youtube\.com|youtu\.be)$/.test(h)) return { label: "YouTube", short: "YT" };
+  if (/(twitter\.com|x\.com)$/.test(h)) return { label: "Post on X", short: "X" };
+  if (/tiktok\.com$/.test(h)) return { label: "TikTok", short: "TT" };
+  if (/spotify\.com$/.test(h)) return { label: "Spotify", short: "SP" };
+  if (/linkedin\.com$/.test(h)) return { label: "LinkedIn", short: "IN" };
+  if (/(maps\.google\.|google\.[a-z.]+\/maps|maps\.app\.goo\.gl)/.test(url)) return { label: "Place", short: "MAP" };
+  return { label: h, short: "WWW" };
 }
 
 /** Turns arbitrary shared text (e.g. from Instagram's share sheet) into an item. */

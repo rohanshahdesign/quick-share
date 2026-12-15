@@ -18,7 +18,7 @@ export function Toaster() {
   if (!t) return null;
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-6 z-50 flex justify-center px-6" role="status" aria-live="polite">
-      <div key={t.id} className="pop rounded-full bg-white px-4 py-2 text-sm font-medium text-black shadow-xl">{t.text}</div>
+      <div key={t.id} className="pop rounded-full bg-paper px-4 py-2 text-[13.5px] font-medium text-ink shadow-2xl">{t.text}</div>
     </div>
   );
 }

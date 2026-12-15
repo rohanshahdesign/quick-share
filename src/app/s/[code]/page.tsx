@@ -63,101 +63,118 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
   if (s.status === "full") return <Problem title="This session is full" body="Sessions are just between two people. Ask them to tap phones with you instead." />;
   if (s.status === "error") return <Problem title="Couldn't connect" body={s.error ?? "Check your internet connection and try again."} />;
 
+  const statusLabel = statusText(s);
   return (
-    <>
+    <div className="enter flex flex-1 flex-col">
       <header className="flex items-center gap-3 py-2">
-        <button onClick={onLeave} className="grid h-10 w-10 place-items-center rounded-full border border-line bg-panel" aria-label="Leave session">
-          <IconArrowLeft />
+        <button onClick={onLeave} className="btn btn-ghost h-10 w-10 shrink-0" aria-label="Leave session">
+          <IconArrowLeft width={19} height={19} />
         </button>
-        <div className="min-w-0 flex-1">
-          {s.peer ? (
-            <div className="flex items-center gap-2.5">
-              <Avatar name={s.peer.name} src={s.peer.avatar} size={36} />
-              <div className="min-w-0">
-                <div className="truncate font-semibold">{s.peer.name}</div>
-                <StatusLine s={s} />
-              </div>
-            </div>
-          ) : (
-            <div>
-              <div className="font-semibold">{s.transfers.length ? "Disconnected" : "Waiting for someone"}</div>
-              <StatusLine s={s} />
-            </div>
-          )}
+        <div className="label flex min-w-0 items-center gap-2">
+          <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(s)}`} />
+          <span className="truncate">{statusLabel}</span>
+          {s.direct && <IconLock width={11} height={11} className="shrink-0" />}
         </div>
       </header>
+
+      {/* Who you're with */}
+      <section className="pt-6">
+        {s.peer ? (
+          <div className="flex items-end justify-between gap-3">
+            <h1 className="min-w-0 text-[40px] font-medium leading-[0.95] tracking-[-0.055em]">
+              <span className="block text-faint">With</span>
+              <span className="block truncate">{s.peer.name}</span>
+            </h1>
+            <Avatar name={s.peer.name} src={s.peer.avatar} size={52} />
+          </div>
+        ) : (
+          <h1 className="text-[40px] font-medium leading-[0.95] tracking-[-0.055em]">
+            {s.transfers.length ? (
+              <>
+                They <em className="font-serif font-normal">left</em>.
+              </>
+            ) : (
+              <>
+                Waiting for <em className="font-serif font-normal">someone</em>.
+              </>
+            )}
+          </h1>
+        )}
+      </section>
 
       {!s.peer && !s.transfers.length && <Waiting code={code} />}
 
       {s.peer && !live && (
-        <div className="mt-16 flex flex-col items-center gap-4 text-center">
-          <div className="relative h-20 w-20">
-            <span className="ring ring-fast absolute inset-0 rounded-full border border-accent" />
-            <Avatar name={s.peer.name} src={s.peer.avatar} size={80} />
+        <div className="flex flex-1 flex-col items-center justify-center gap-5 text-center">
+          <div className="relative h-24 w-24">
+            <span className="ring ring-fast absolute inset-0 rounded-full border border-paper/40" />
+            <Avatar name={s.peer.name} src={s.peer.avatar} size={96} />
           </div>
-          <p className="text-white/80">Linking directly with {s.peer.name}…</p>
+          <p className="label">Linking directly…</p>
         </div>
       )}
 
       {(live || s.transfers.length > 0) && (
-        <div className="flex-1 space-y-6 pt-3">
+        <div className="flex-1 space-y-7 pt-7">
           {pending.length > 0 && (
-            <section className="pop rounded-3xl border border-accent/40 bg-accent/10 p-3">
-              <div className="mb-2 flex items-center justify-between px-1">
-                <h2 className="text-[15px] font-semibold">
-                  {s.peer?.name ?? "They"} wants to share {pending.length} {pending.length === 1 ? "item" : "items"}
-                </h2>
+            <section className="pop space-y-2">
+              <div className="flex items-baseline justify-between">
+                <span className="label flex items-center gap-2 !text-signal">
+                  <span className="live-dot h-1.5 w-1.5 rounded-full bg-signal" />
+                  Incoming · {String(pending.length).padStart(2, "0")}
+                </span>
+                {pending.length > 1 && (
+                  <div className="flex gap-4">
+                    <button onClick={() => room.decide([], pending.map((t) => t.item.id))} className="label underline-offset-4 active:underline">
+                      Decline all
+                    </button>
+                    <button onClick={() => room.decide(pending.map((t) => t.item.id), [])} className="label !text-paper underline-offset-4 active:underline">
+                      Accept all
+                    </button>
+                  </div>
+                )}
               </div>
-              <div className="space-y-2">
+              <div className="space-y-2 rounded-[20px] p-1 ring-1 ring-signal/50">
                 {pending.map((t) => (
                   <ItemCard
                     key={t.item.id}
                     item={t.item}
                     right={
                       <div className="flex gap-1.5">
-                        <button onClick={() => room.decide([], [t.item.id])} className="grid h-9 w-9 place-items-center rounded-full bg-white/10" aria-label={`Decline ${t.item.name}`}>
-                          <IconX width={18} height={18} />
+                        <button onClick={() => room.decide([], [t.item.id])} className="btn btn-ghost h-9 w-9" aria-label={`Decline ${t.item.name}`}>
+                          <IconX width={16} height={16} />
                         </button>
-                        <button onClick={() => room.decide([t.item.id], [])} className="grid h-9 w-9 place-items-center rounded-full bg-white text-black" aria-label={`Accept ${t.item.name}`}>
-                          <IconCheck width={18} height={18} />
+                        <button onClick={() => room.decide([t.item.id], [])} className="btn btn-primary h-9 w-9" aria-label={`Accept ${t.item.name}`}>
+                          <IconCheck width={16} height={16} />
                         </button>
                       </div>
                     }
                   />
                 ))}
               </div>
-              {pending.length > 1 && (
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <button onClick={() => room.decide([], pending.map((t) => t.item.id))} className="rounded-2xl bg-white/10 py-3 text-sm font-medium">
-                    Decline all
-                  </button>
-                  <button onClick={() => room.decide(pending.map((t) => t.item.id), [])} className="rounded-2xl bg-white py-3 text-sm font-semibold text-black">
-                    Accept all
-                  </button>
-                </div>
-              )}
             </section>
           )}
 
-          <TransferList title="Received" list={incoming.filter((t) => t.status !== "pending")} empty={live ? "Nothing yet. Anything they send shows up here for you to accept." : undefined} />
+          <TransferList title="Received" list={incoming.filter((t) => t.status !== "pending")} empty={live ? "Nothing yet. What they send lands here for you to accept." : undefined} />
           <TransferList title="Sent" list={outgoing} onRetry={(id) => room.retry(id)} />
 
           {!s.direct && s.relay && (
-            <p className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-[13px] text-amber-100">
-              A direct link couldn&apos;t be made on this network, so links, text and cards are relayed. Files need a direct link: try the same Wi‑Fi, or set up a TURN server.
+            <p className="rounded-2xl p-3.5 text-[13px] leading-relaxed text-mute ring-1 ring-line">
+              <span className="label mb-1 block !text-paper">Relayed connection</span>
+              A direct link couldn&apos;t be made on this network, so links, text and cards are relayed. Files need a direct link: try the same Wi‑Fi.
             </p>
           )}
         </div>
       )}
 
       {(live || (!s.peer && !s.transfers.length)) && (
-        <section className="sticky bottom-0 -mx-5 mt-6 space-y-3 border-t border-line bg-ink/90 px-5 pb-1 pt-4 backdrop-blur">
+        <section className="sticky bottom-0 -mx-5 mt-6 space-y-3 border-t border-line bg-ink/85 px-5 pb-1 pt-4 backdrop-blur-xl">
           {live && trayItems.length > 0 && (
-            <button onClick={() => room.offer(tray.take())} className="w-full rounded-2xl bg-white py-3.5 font-semibold text-black active:scale-[0.98]">
+            <button onClick={() => room.offer(tray.take())} className="btn btn-primary w-full py-3.5">
               Send {trayItems.length} from your tray
             </button>
           )}
-          <div className="text-[13px] font-medium text-mute">{live ? "Add more" : "Queue something to send"}</div>
+          <div className="label">{live ? "Send more" : "Queue something to send"}</div>
           <AddBar
             compact
             onAdd={(items) => {
@@ -169,31 +186,31 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
         </section>
       )}
       <Toaster />
-    </>
+    </div>
   );
 }
 
-function StatusLine({ s }: { s: RoomSnapshot }) {
+function statusText(s: RoomSnapshot): string {
   const label: Record<SessionStatus, string> = {
-    creating: "Starting…",
+    creating: "Starting",
     waiting: "Session open",
-    connecting: "Connecting…",
-    connected: s.direct ? "Connected directly" : "Connected via relay",
-    transferring: "Transferring…",
+    connecting: "Connecting",
+    connected: s.direct ? "Connected · direct" : "Connected · relay",
+    transferring: "Transferring",
     completed: "All done",
     expired: "Expired",
-    disconnected: "They left. They can rejoin with the same link.",
+    disconnected: "Disconnected · they can rejoin",
     full: "Full",
     error: "Error",
   };
-  const dot = s.status === "connected" || s.status === "transferring" || s.status === "completed" ? "bg-emerald-400" : s.status === "disconnected" ? "bg-red-400" : "bg-amber-400";
-  return (
-    <div className="flex items-center gap-1.5 text-[12px] text-mute">
-      <span className={`h-1.5 w-1.5 rounded-full ${dot}`} />
-      {label[s.status]}
-      {s.direct && <IconLock width={12} height={12} className="ml-0.5" />}
-    </div>
-  );
+  return label[s.status];
+}
+
+function statusDot(s: RoomSnapshot): string {
+  if (s.status === "connected" || s.status === "completed") return "bg-ok";
+  if (s.status === "transferring") return "live-dot bg-signal";
+  if (s.status === "disconnected") return "bg-bad";
+  return "live-dot bg-mute";
 }
 
 function Waiting({ code }: { code: string }) {
@@ -210,12 +227,12 @@ function Waiting({ code }: { code: string }) {
   }, []);
   const url = useMemo(() => (origin ? `${origin}/j/${code}` : ""), [origin, code]);
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-5 py-8 text-center">
-      <div className="pop rounded-3xl bg-white p-3 shadow-[0_0_60px_-10px] shadow-accent/50">{url && <QrCode value={url} size={232} />}</div>
-      <div>
-        <p className="text-[15px] text-white/85">Ask them to scan this with their camera</p>
-        <p className="mt-1 text-[13px] text-mute">
-          {left == null ? "Single use, expires soon" : left > 0 ? `Single use · expires in ${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, "0")}` : "This code has expired; go back and make a new one"}
+    <div className="flex flex-1 flex-col items-center justify-center gap-6 py-8 text-center">
+      <div className="pop rounded-[28px] bg-paper p-3.5">{url && <QrCode value={url} size={224} />}</div>
+      <div className="space-y-1.5">
+        <p className="text-[15px]">Scan with their camera</p>
+        <p className="label">
+          {left == null ? "Single use" : left > 0 ? `Single use · ${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, "0")}` : "Expired · go back for a new code"}
         </p>
       </div>
       <button
@@ -230,7 +247,7 @@ function Waiting({ code }: { code: string }) {
             /* dismissed */
           }
         }}
-        className="text-sm text-accent2 underline-offset-4 active:underline"
+        className="btn btn-ghost px-5 py-2.5 text-[14px]"
       >
         Send the link instead
       </button>
@@ -242,9 +259,9 @@ function TransferList({ title, list, empty, onRetry }: { title: string; list: Tr
   if (!list.length && !empty) return null;
   return (
     <section>
-      <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-mute">{title}</h2>
+      <div className="label mb-2">{title}{list.length ? ` · ${String(list.length).padStart(2, "0")}` : ""}</div>
       {!list.length ? (
-        <p className="rounded-2xl border border-dashed border-line p-4 text-center text-[13px] text-mute">{empty}</p>
+        <p className="rounded-2xl p-4 text-[13px] leading-relaxed text-mute ring-1 ring-line ring-inset">{empty}</p>
       ) : (
         <div className="space-y-2">
           {list.map((t) => (
@@ -264,29 +281,29 @@ function TransferList({ title, list, empty, onRetry }: { title: string; list: Tr
 }
 
 function TransferBadge({ t, onRetry }: { t: Transfer; onRetry?: (id: string) => void }) {
-  const pill = "rounded-full px-2.5 py-1 text-[12px] font-medium";
+  const pill = "rounded-full px-2.5 py-1 font-mono text-[11px] uppercase tracking-[0.06em]";
   switch (t.status) {
     case "awaiting":
-      return <span className={`${pill} bg-white/10 text-white/70`}>Waiting…</span>;
+      return <span className={`${pill} text-mute ring-1 ring-line`}>Waiting</span>;
     case "queued":
-      return <span className={`${pill} bg-white/10 text-white/70`}>Queued</span>;
+      return <span className={`${pill} text-mute ring-1 ring-line`}>Queued</span>;
     case "transferring":
-      return <span className={`${pill} bg-accent/20 text-violet-200`}>{Math.round(t.progress * 100)}%</span>;
+      return <span className={`${pill} tabular-nums text-signal ring-1 ring-signal/40`}>{Math.round(t.progress * 100)}%</span>;
     case "done":
       return (
-        <span className={`${pill} flex items-center gap-1 bg-emerald-500/15 text-emerald-300`}>
-          <IconCheck width={14} height={14} /> {t.direction === "out" ? "Delivered" : "Received"}
+        <span className={`${pill} flex items-center gap-1 text-ok ring-1 ring-ok/30`}>
+          <IconCheck width={12} height={12} /> {t.direction === "out" ? "Delivered" : "Received"}
         </span>
       );
     case "rejected":
-      return <span className={`${pill} bg-white/5 text-mute`}>Declined</span>;
+      return <span className={`${pill} text-faint ring-1 ring-line`}>Declined</span>;
     case "failed":
       return onRetry ? (
-        <button onClick={() => onRetry(t.item.id)} className={`${pill} flex items-center gap-1 bg-red-500/15 text-red-300`}>
-          <IconRetry width={14} height={14} /> Retry
+        <button onClick={() => onRetry(t.item.id)} className={`${pill} flex items-center gap-1 text-bad ring-1 ring-bad/40`}>
+          <IconRetry width={12} height={12} /> Retry
         </button>
       ) : (
-        <span className={`${pill} bg-red-500/15 text-red-300`}>Failed</span>
+        <span className={`${pill} text-bad ring-1 ring-bad/40`}>Failed</span>
       );
     default:
       return null;
@@ -294,7 +311,7 @@ function TransferBadge({ t, onRetry }: { t: Transfer; onRetry?: (id: string) => 
 }
 
 function ReceivedActions({ t }: { t: Transfer }) {
-  const btn = "flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-[13px] font-medium active:bg-white/20";
+  const btn = "btn btn-ghost px-3 py-1.5 text-[13px]";
   const { item } = t;
   const vcfUrl = useMemo(() => {
     if (item.kind !== "contact" || !item.contact) return null;
@@ -336,7 +353,7 @@ function ReceivedActions({ t }: { t: Transfer }) {
     case "text":
       return (
         <div>
-          <p className="mb-2 whitespace-pre-wrap break-words text-[14px] text-white/85">{item.text}</p>
+          <p className="mb-2 whitespace-pre-wrap break-words text-[14px] leading-relaxed text-paper">{item.text}</p>
           <CopyButton text={item.text!} className={btn} />
         </div>
       );
@@ -359,7 +376,7 @@ function ReceivedActions({ t }: { t: Transfer }) {
       return (
         <div className="flex flex-wrap gap-2">
           {vcfUrl && (
-            <a href={vcfUrl} download={`${c.name || "contact"}.vcf`} className="flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-[13px] font-semibold text-black active:bg-white/80">
+            <a href={vcfUrl} download={`${c.name || "contact"}.vcf`} className="btn btn-primary px-3 py-1.5 text-[13px]">
               <IconDownload width={15} height={15} /> Save contact
             </a>
           )}

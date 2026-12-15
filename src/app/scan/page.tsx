@@ -93,18 +93,21 @@ export default function Scan() {
   return (
     <>
       <header className="flex items-center gap-3 py-2">
-        <Link href="/" className="grid h-10 w-10 place-items-center rounded-full border border-line bg-panel" aria-label="Back">
+        <Link href="/" className="btn btn-ghost h-10 w-10" aria-label="Back">
           <IconArrowLeft />
         </Link>
-        <h1 className="font-semibold">Scan their code</h1>
+        <span className="label">Scan</span>
       </header>
-      <div className="relative mt-6 aspect-square w-full overflow-hidden rounded-3xl border border-line bg-black">
+      <h1 className="mt-6 text-[40px] font-medium leading-[0.95] tracking-[-0.055em]">
+        Point at <em className="font-serif font-normal">their</em> code.
+      </h1>
+      <div className="relative mt-7 aspect-square w-full overflow-hidden rounded-[28px] bg-black ring-1 ring-line">
         <video ref={video} playsInline muted className="h-full w-full object-cover" />
-        <div className="pointer-events-none absolute inset-10 rounded-3xl border-2 border-white/70 shadow-[0_0_0_999px_rgba(0,0,0,0.35)]" />
-        {error && <p className="absolute inset-0 grid place-items-center p-8 text-center text-[15px] text-white/85">{error}</p>}
+        <div className="pointer-events-none absolute inset-10 rounded-[22px] ring-1 ring-paper/80 shadow-[0_0_0_999px_rgba(10,10,10,0.45)]" />
+        {error && <p className="absolute inset-0 grid place-items-center p-8 text-center text-[15px] text-paper">{error}</p>}
       </div>
-      <p className="mt-4 text-center text-[14px] text-mute" aria-live="polite">
-        {hint ?? "Point at the QR code on the other phone"}
+      <p className="label mt-4 text-center" aria-live="polite">
+        {hint ?? "Looking for a Tap code"}
       </p>
     </>
   );

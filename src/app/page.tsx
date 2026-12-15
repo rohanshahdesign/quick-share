@@ -2,22 +2,28 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AddBar } from "@/components/AddBar";
 import { Avatar } from "@/components/Avatar";
-import { IconPhones, IconQr, IconScan, IconX } from "@/components/Icons";
+import { IconQr, IconScan, IconX } from "@/components/Icons";
 import { InstallCard } from "@/components/InstallCard";
 import { ItemCard } from "@/components/ItemCard";
 import { Toaster, toast } from "@/components/Toast";
+import { Wordmark } from "@/components/Wordmark";
 import { BumpLobby } from "@/lib/bump";
 import { tabPeerId } from "@/lib/id";
-import { haptic, motionSupported, onBump, probeMotion, requestMotionPermission } from "@/lib/motion";
+import { haptic, motionSupported, onBump, probeMotion, requestMotionPermission, type BumpInfo } from "@/lib/motion";
 import { useProfile } from "@/lib/profile";
+import { centerOf, edgePoint, ripple, SWEEP_COVER_MS } from "@/lib/ripple";
 import { createSession } from "@/lib/sessions";
 import { tray, useTray } from "@/lib/tray";
 
 type Phase = "connecting" | "ready" | "matching" | "none" | "ambiguous" | "failed" | "paired" | "offline";
 type Sensor = "unknown" | "on" | "needs-permission" | "off";
+type Point = { x: number; y: number };
+
+const em = (s: string) => <em className="font-serif text-[1.08em] font-normal tracking-[-0.02em]">{s}</em>;
+const dim = (s: ReactNode) => <span className="text-faint">{s}</span>;
 
 export default function Home() {
   const router = useRouter();
@@ -26,9 +32,16 @@ export default function Home() {
   const [phase, setPhase] = useState<Phase>("connecting");
   const [sensor, setSensor] = useState<Sensor>("unknown");
   const [message, setMessage] = useState<string>("");
+  const [leaving, setLeaving] = useState(false);
+  const [debug, setDebug] = useState<BumpInfo | null>(null);
+  const debugOn = useRef(false);
   const lobby = useRef<BumpLobby | null>(null);
+  const orb = useRef<HTMLButtonElement>(null);
   const stopMotion = useRef<() => void>(() => {});
   useEffect(() => () => stopMotion.current(), []);
+  useEffect(() => {
+    debugOn.current = new URLSearchParams(location.search).has("debug");
+  }, []);
 
   // Join the bump lobby only while this screen is open.
   useEffect(() => {
@@ -48,30 +61,39 @@ export default function Home() {
     };
   }, []);
 
-  const doBump = useCallback(async () => {
-    const l = lobby.current;
-    if (!l?.connected) return;
-    haptic(15);
-    setPhase("matching");
-    const res = await l.bump();
-    if (res.type === "paired") {
-      haptic([40, 60, 80]);
-      setPhase("paired");
-      router.push(`/s/${res.code}`);
-      return;
-    }
-    if (res.type === "failed" && res.reason === "busy") return;
-    haptic([80, 50, 80]);
-    setPhase(res.type);
-    setMessage(
-      res.type === "none"
-        ? "No phone tapped at the same moment. Try again together."
-        : res.type === "ambiguous"
-          ? "Several phones tapped at once nearby. Try again."
-          : res.reason,
-    );
-    setTimeout(() => setPhase((p) => (p === res.type ? "ready" : p)), 2600);
-  }, [router]);
+  /** origin: where the touch happened, so the ripple starts there. */
+  const doBump = useCallback(
+    async (origin: Point) => {
+      const l = lobby.current;
+      if (!l?.connected) return;
+      haptic(12);
+      ripple(origin, "contact");
+      setPhase("matching");
+      const res = await l.bump();
+      if (res.type === "paired") {
+        haptic([30, 40, 70]);
+        setPhase("paired");
+        ripple(origin, "sweep");
+        setLeaving(true);
+        setTimeout(() => router.push(`/s/${res.code}`), SWEEP_COVER_MS);
+        return;
+      }
+      if (res.type === "failed" && res.reason === "busy") return;
+      haptic([70, 40, 70]);
+      setPhase(res.type);
+      if (res.type === "failed") setMessage(res.reason);
+      setTimeout(() => setPhase((p) => (p === res.type ? "ready" : p)), 2600);
+    },
+    [router],
+  );
+
+  const onPhysicalBump = useCallback(
+    (info: BumpInfo) => {
+      if (debugOn.current) setDebug(info);
+      void doBump(edgePoint(info.contact));
+    },
+    [doBump],
+  );
 
   // Accelerometer: detect the physical tap.
   useEffect(() => {
@@ -81,13 +103,13 @@ export default function Home() {
     }
     let off = () => {};
     let cancelled = false;
-    // Probe first: Android Chrome delivers motion without asking. Only fall
-    // back to an explicit permission button (iOS) if no samples arrive.
+    // Android delivers motion without asking. iOS needs a permission prompt,
+    // which we raise on the first tap of the circle.
     probeMotion().then((ok) => {
       if (cancelled) return;
       if (ok) {
         setSensor("on");
-        off = onBump(() => void doBump());
+        off = onBump(onPhysicalBump);
       } else {
         const DME = (window as any).DeviceMotionEvent;
         setSensor(typeof DME?.requestPermission === "function" ? "needs-permission" : "off");
@@ -98,14 +120,19 @@ export default function Home() {
       cancelled = true;
       off();
     };
-  }, [doBump]);
+  }, [onPhysicalBump]);
 
-  async function enableMotion() {
-    if (await requestMotionPermission()) {
-      setSensor("on");
-      stopMotion.current();
-      stopMotion.current = onBump(() => void doBump());
-    } else setSensor("off");
+  async function tapOrb() {
+    if (sensor === "needs-permission") {
+      // This tap is the user gesture iOS requires; it also counts as a bump.
+      const ok = await requestMotionPermission();
+      setSensor(ok ? "on" : "off");
+      if (ok) {
+        stopMotion.current();
+        stopMotion.current = onBump(onPhysicalBump);
+      }
+    }
+    void doBump(centerOf(orb.current));
   }
 
   async function showQr() {
@@ -117,117 +144,134 @@ export default function Home() {
     }
   }
 
-  const headline =
-    phase === "matching" || phase === "paired"
-      ? "Connecting…"
-      : phase === "none" || phase === "ambiguous" || phase === "failed" || phase === "offline"
-        ? message
-        : sensor === "on"
-          ? "Hold phones together and tap them"
-          : "Both tap the circle at the same moment";
+  const status: { label: string; live: boolean; headline: ReactNode } = (() => {
+    switch (phase) {
+      case "connecting":
+        return { label: "Warming up", live: false, headline: <>Getting {dim("ready…")}</> };
+      case "matching":
+        return { label: "Matching", live: true, headline: <>Finding the {em("other")} phone…</> };
+      case "paired":
+        return { label: "Connected", live: true, headline: <>Connected.</> };
+      case "none":
+        return { label: "No match", live: false, headline: <>No match. {dim("Tap at the same moment.")}</> };
+      case "ambiguous":
+        return { label: "Too many phones", live: false, headline: <>Busy room. {dim("Try once more.")}</> };
+      case "failed":
+        return { label: "Didn't connect", live: false, headline: <>Almost. {dim(message || "Try again.")}</> };
+      case "offline":
+        return { label: "Offline", live: false, headline: <>Offline. {dim("Check your connection.")}</> };
+      default:
+        return sensor === "on"
+          ? { label: "Listening for a tap", live: true, headline: <>Bring phones {em("together")}, then tap.</> }
+          : sensor === "needs-permission"
+            ? { label: "Ready", live: true, headline: <>Tap the circle to {em("begin")}.</> }
+            : { label: "Ready", live: true, headline: <>Both tap the circle {em("together")}.</> };
+    }
+  })();
+
+  const orbLabel = phase === "connecting" ? "···" : phase === "matching" ? "···" : phase === "paired" ? "Linked" : items.length ? `Send ${items.length}` : "Tap";
+  const failedState = phase === "none" || phase === "failed" || phase === "ambiguous";
 
   return (
     <>
-      <header className="flex items-center justify-between py-2">
-        <div className="text-2xl font-bold tracking-tight">
-          <span className="grad-text">tap</span>
-        </div>
-        <Link href="/profile" className="flex items-center gap-2 rounded-full border border-line bg-panel py-1 pl-1 pr-3 text-sm" aria-label="Edit your profile">
-          <Avatar name={profile.name || "?"} src={profile.avatar} size={28} />
-          <span className="max-w-[120px] truncate">{profile.name || "Profile"}</span>
-        </Link>
-      </header>
-
-      {/* The orb: tap target and live status of the bump lobby */}
-      <section className="flex flex-1 flex-col items-center justify-center py-4">
-        <button
-          onClick={() => void doBump()}
-          disabled={phase === "connecting" || phase === "offline" || phase === "matching"}
-          aria-label="Tap to pair with a phone that taps at the same moment"
-          className={`relative grid place-items-center transition-all duration-300 ${items.length ? "h-44 w-44" : "h-56 w-56"} rounded-full outline-none ${phase === "none" || phase === "failed" || phase === "ambiguous" ? "shake" : ""}`}
-        >
-          {phase !== "offline" && (
-            <>
-              <span className={`ring absolute inset-0 rounded-full border border-accent/60 ${phase === "matching" ? "ring-fast" : ""}`} />
-              <span className={`ring ring-2 absolute inset-0 rounded-full border border-accent2/50 ${phase === "matching" ? "ring-fast" : ""}`} />
-              <span className={`ring ring-3 absolute inset-0 rounded-full border border-accent/40 ${phase === "matching" ? "ring-fast" : ""}`} />
-            </>
-          )}
-          <span
-            className={`breathe absolute inset-6 rounded-full bg-gradient-to-br shadow-[0_0_80px_-10px] transition-all duration-300 ${
-              phase === "paired"
-                ? "from-emerald-400 to-cyan-400 shadow-emerald-400/60"
-                : phase === "offline"
-                  ? "from-neutral-700 to-neutral-800 shadow-transparent"
-                  : "from-accent to-accent2 shadow-accent/50"
-            } ${phase === "matching" ? "scale-90" : ""}`}
-          />
-          <span className="relative flex flex-col items-center text-white">
-            <IconPhones width={44} height={44} strokeWidth={1.6} />
-            <span className="mt-2 text-sm font-semibold">
-              {phase === "connecting" ? "Getting ready" : phase === "matching" ? "Finding…" : items.length ? `Share ${items.length}` : "Tap to connect"}
-            </span>
-          </span>
-        </button>
-
-        <p className="mt-6 min-h-[3rem] max-w-[280px] text-center text-[15px] text-white/80" aria-live="polite">
-          {headline}
-        </p>
-
-        {sensor === "needs-permission" && (
-          <button onClick={enableMotion} className="mt-1 rounded-full border border-line bg-panel px-4 py-2 text-sm">
-            Enable tap detection
-          </button>
-        )}
-      </section>
-
-      {/* Tray */}
-      <section className="space-y-3">
-        <InstallCard />
-        <div className="flex items-baseline justify-between">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-mute">
-            {items.length ? `Ready to share · ${items.length}` : "What do you want to share?"}
-          </h2>
-          {items.length > 0 && (
-            <button onClick={tray.clear} className="text-sm text-mute">
-              Clear
-            </button>
-          )}
-        </div>
-
-        {items.length > 0 && (
-          <div className="max-h-[32vh] space-y-2 overflow-y-auto">
-            {items.map((it) => (
-              <ItemCard
-                key={it.id}
-                item={it}
-                right={
-                  <button onClick={() => tray.remove(it.id)} aria-label={`Remove ${it.name}`} className="grid h-9 w-9 place-items-center rounded-full text-mute active:bg-white/10">
-                    <IconX width={18} height={18} />
-                  </button>
-                }
-              />
-            ))}
-          </div>
-        )}
-
-        <AddBar onAdd={tray.add} />
-
-        {!items.length && (
-          <p className="text-[13px] leading-relaxed text-mute">
-            Tip: install Tap, then use <span className="text-white/80">Share → Tap</span> from Instagram, Chrome or Photos to drop anything straight in here. Or start empty and just exchange cards.
-          </p>
-        )}
-
-        <div className="grid grid-cols-2 gap-2 pt-1">
-          <button onClick={showQr} className="flex items-center justify-center gap-2 rounded-2xl border border-line bg-panel py-3.5 text-sm font-medium active:scale-[0.98]">
-            <IconQr width={18} height={18} /> Show QR
-          </button>
-          <Link href="/scan" className="flex items-center justify-center gap-2 rounded-2xl border border-line bg-panel py-3.5 text-sm font-medium active:scale-[0.98]">
-            <IconScan width={18} height={18} /> Scan QR
+      <div className={`flex flex-1 flex-col ${leaving ? "recede" : ""}`}>
+        <header className="flex items-center justify-between py-2">
+          <Wordmark />
+          <Link href="/profile" className="btn btn-ghost py-1 pl-1 pr-3 text-[13px]" aria-label="Edit your profile">
+            <Avatar name={profile.name || "?"} src={profile.avatar} size={26} />
+            <span className="max-w-[120px] truncate">{profile.name || "Profile"}</span>
           </Link>
+        </header>
+
+        {/* Status + headline */}
+        <section className="pt-8">
+          <div className="label flex items-center gap-2" aria-live="polite">
+            <span className={`h-1.5 w-1.5 rounded-full ${status.live ? "live-dot bg-signal" : "bg-faint"}`} />
+            {status.label}
+          </div>
+          <h1 key={phase + sensor} className="rise mt-3 max-w-[340px] text-[44px] font-medium leading-[0.95] tracking-[-0.055em]">
+            {status.headline}
+          </h1>
+        </section>
+
+        {/* The bump target */}
+        <section className="flex flex-1 items-center justify-center py-8">
+          <button
+            ref={orb}
+            onClick={() => void tapOrb()}
+            disabled={phase === "connecting" || phase === "offline" || phase === "matching" || phase === "paired"}
+            aria-label="Tap to pair with a phone that taps at the same moment"
+            className={`relative grid place-items-center rounded-full outline-none transition-[width,height] duration-500 ${items.length ? "h-36 w-36" : "h-44 w-44"} ${failedState ? "shake" : ""}`}
+          >
+            {phase !== "offline" && (
+              <>
+                <span className={`ring absolute inset-0 rounded-full border border-paper/25 ${phase === "matching" ? "ring-fast" : ""}`} />
+                <span className={`ring ring-2 absolute inset-0 rounded-full border border-paper/20 ${phase === "matching" ? "ring-fast" : ""}`} />
+                <span className={`ring ring-3 absolute inset-0 rounded-full border border-paper/15 ${phase === "matching" ? "ring-fast" : ""}`} />
+              </>
+            )}
+            <span
+              className={`absolute inset-0 rounded-full transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                phase === "paired" ? "bg-signal" : phase === "offline" ? "bg-raised" : "bg-paper"
+              } ${phase === "matching" ? "scale-[0.9]" : "scale-100"}`}
+            />
+            <span className={`relative font-mono text-[13px] font-medium uppercase tracking-[0.14em] ${phase === "offline" ? "text-mute" : "text-ink"}`}>{orbLabel}</span>
+          </button>
+        </section>
+
+        {/* Tray */}
+        <section className="space-y-3">
+          <InstallCard />
+          <div className="flex items-baseline justify-between">
+            <span className="label">{items.length ? `Tray · ${String(items.length).padStart(2, "0")}` : "Add to your tray"}</span>
+            {items.length > 0 && (
+              <button onClick={tray.clear} className="label !text-paper underline-offset-4 active:underline">
+                Clear
+              </button>
+            )}
+          </div>
+
+          {items.length > 0 && (
+            <div className="max-h-[30vh] space-y-2 overflow-y-auto">
+              {items.map((it) => (
+                <ItemCard
+                  key={it.id}
+                  item={it}
+                  right={
+                    <button onClick={() => tray.remove(it.id)} aria-label={`Remove ${it.name}`} className="grid h-9 w-9 place-items-center rounded-full text-mute active:bg-raised">
+                      <IconX width={17} height={17} />
+                    </button>
+                  }
+                />
+              ))}
+            </div>
+          )}
+
+          <AddBar onAdd={tray.add} />
+
+          {!items.length && (
+            <p className="text-[13px] leading-relaxed text-mute">
+              Or share from any app: <span className="text-paper">Share → Tap</span>. Start empty to just swap cards.
+            </p>
+          )}
+
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button onClick={showQr} className="btn btn-ghost py-3.5 text-[14px]">
+              <IconQr width={17} height={17} strokeWidth={1.6} /> Show QR
+            </button>
+            <Link href="/scan" className="btn btn-ghost py-3.5 text-[14px]">
+              <IconScan width={17} height={17} strokeWidth={1.6} /> Scan QR
+            </Link>
+          </div>
+        </section>
+      </div>
+
+      {debug && (
+        <div className="label fixed left-3 top-3 z-[80] rounded-lg bg-black/80 p-2 !normal-case !tracking-normal">
+          bump {debug.strength.toFixed(1)} m/s² · contact x {debug.contact.x.toFixed(2)} y {debug.contact.y.toFixed(2)} ·{" "}
+          {Math.abs(debug.contact.x) > Math.abs(debug.contact.y) ? (debug.contact.x > 0 ? "right edge" : "left edge") : debug.contact.y > 0 ? "bottom edge" : "top edge"}
         </div>
-      </section>
+      )}
       <Toaster />
     </>
   );

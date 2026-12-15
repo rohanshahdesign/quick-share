@@ -5,16 +5,13 @@ const require = createRequire(import.meta.url);
 const { chromium } = require("playwright"); // preinstalled globally or via devDependency
 import { writeFileSync } from "node:fs";
 
+// Two phones touching; the contact point in the signal colour.
 const svg = (pad) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs>
-  <rect width="512" height="512" fill="#07070b"/>
+  <rect width="512" height="512" fill="#0a0a0a"/>
   <g transform="translate(256 256) scale(${1 - pad}) translate(-256 -256)">
-    <circle cx="256" cy="256" r="150" fill="url(#g)"/>
-    <circle cx="256" cy="256" r="200" fill="none" stroke="#8b5cf6" stroke-opacity=".45" stroke-width="10"/>
-    <g fill="none" stroke="#fff" stroke-width="16" stroke-linejoin="round">
-      <rect x="166" y="196" width="76" height="132" rx="18"/>
-      <rect x="270" y="168" width="76" height="132" rx="18"/>
-    </g>
+    <rect x="118" y="132" width="134" height="248" rx="30" fill="#f1f0ec" transform="rotate(-8 252 256)"/>
+    <rect x="260" y="132" width="134" height="248" rx="30" fill="none" stroke="#f1f0ec" stroke-width="16" transform="rotate(8 260 256)"/>
+    <circle cx="256" cy="256" r="22" fill="#ff5a1f"/>
   </g></svg>`;
 
 const browser = await chromium.launch();

@@ -23,28 +23,28 @@ export function InstallCard() {
       : "Then share straight from Instagram, Chrome or Photos: Share → Tap.";
 
   return (
-    <div className="pop relative rounded-2xl border border-accent/40 bg-gradient-to-br from-accent/15 to-accent2/10 p-4 pr-10" role="region" aria-label="Install Tap">
-      <button onClick={dismissInstall} className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full text-mute active:bg-white/10" aria-label="Not now">
+    <div className="pop relative rounded-2xl bg-surface p-4 pr-10 ring-1 ring-line" role="region" aria-label="Install Tap">
+      <button onClick={dismissInstall} className="absolute right-2 top-2 grid h-8 w-8 place-items-center rounded-full text-mute active:bg-raised" aria-label="Not now">
         <IconX width={16} height={16} />
       </button>
       <div className="flex items-start gap-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/icons/icon-192.png" alt="" className="h-10 w-10 shrink-0 rounded-xl" />
         <div className="min-w-0">
-          <div className="text-[15px] font-semibold">{title}</div>
-          <p className="mt-0.5 text-[13px] leading-snug text-white/75">{body}</p>
+          <div className="text-[15px] font-medium tracking-[-0.01em]">{title}</div>
+          <p className="mt-0.5 text-[13px] leading-snug text-mute">{body}</p>
           {s.mode === "prompt" && (
-            <button onClick={() => void promptInstall()} className="mt-3 rounded-full bg-white px-4 py-2 text-[14px] font-semibold text-black active:scale-[0.97]">
+            <button onClick={() => void promptInstall()} className="btn btn-primary mt-3 px-4 py-2 text-[14px]">
               Install
             </button>
           )}
           {s.mode === "ios" && (
-            <p className="mt-2 text-[13px] text-white/90">
+            <p className="mt-2 text-[13px] text-paper">
               Tap <IosShare /> in Safari, then <span className="font-semibold">Add to Home Screen</span>.
             </p>
           )}
           {s.mode === "firefox" && (
-            <p className="mt-2 text-[13px] text-white/90">
+            <p className="mt-2 text-[13px] text-paper">
               Open the <span className="font-semibold">⋮ menu</span>, then <span className="font-semibold">Install</span>.
             </p>
           )}

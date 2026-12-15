@@ -68,9 +68,9 @@ export function AddBar({ onAdd, compact }: { onAdd: (items: ShareItem[]) => void
             key={key}
             onClick={run}
             disabled={busy === key || (key === "media" && busy === "files")}
-            className="flex min-w-[76px] shrink-0 flex-col items-center gap-1.5 rounded-2xl border border-line bg-panel px-3 py-3 text-[12px] text-white/85 transition active:scale-95 disabled:opacity-50"
+            className="flex min-w-[74px] shrink-0 flex-col items-start gap-5 rounded-2xl bg-surface px-3 pb-2.5 pt-3 text-[12.5px] font-medium tracking-[-0.01em] text-paper ring-1 ring-line transition active:scale-95 active:bg-raised disabled:opacity-40"
           >
-            <Icon />
+            <Icon width={19} height={19} strokeWidth={1.6} />
             {label}
           </button>
         ))}
@@ -86,23 +86,24 @@ function TextSheet({ onClose, onAdd }: { onClose: () => void; onAdd: (i: ShareIt
   const [value, setValue] = useState("");
   const item = itemFromText(value);
   return (
-    <div className="fixed inset-0 z-40 flex items-end bg-black/60" onClick={onClose}>
-      <div className="sheet mx-auto w-full max-w-md rounded-t-3xl border-t border-line bg-panel p-5 pb-[max(env(safe-area-inset-bottom),1.25rem)]" onClick={(e) => e.stopPropagation()}>
-        <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-white/20" />
-        <h2 className="mb-3 text-lg font-semibold">Add a link or text</h2>
+    <div className="fixed inset-0 z-40 flex items-end bg-black/70 backdrop-blur-[2px]" onClick={onClose}>
+      <div className="sheet mx-auto w-full max-w-md rounded-t-[28px] bg-surface p-5 pb-[max(env(safe-area-inset-bottom),1.25rem)] ring-1 ring-line" onClick={(e) => e.stopPropagation()}>
+        <div className="mx-auto mb-5 h-1 w-9 rounded-full bg-line-strong" />
+        <div className="label mb-1">Add</div>
+        <h2 className="mb-4 text-[26px] font-medium leading-none tracking-[-0.04em]">A link or a note</h2>
         <textarea
           autoFocus
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder="Paste a link, or type a note…"
           rows={4}
-          className="w-full resize-none rounded-2xl border border-line bg-ink p-3 text-[15px] outline-none focus:border-accent"
+          className="w-full resize-none rounded-2xl bg-ink p-3.5 text-[15px] outline-none ring-1 ring-line placeholder:text-faint focus:ring-paper/40"
         />
-        <div className="mt-1 h-5 text-[12px] text-mute">{item ? (item.kind === "url" ? "Will be shared as a link" : "Will be shared as text") : ""}</div>
+        <div className="label mt-2 h-4 !normal-case !tracking-normal">{item ? (item.kind === "url" ? "Will be shared as a link" : "Will be shared as text") : ""}</div>
         <button
           disabled={!item}
           onClick={() => item && onAdd(item)}
-          className="mt-2 w-full rounded-2xl bg-white py-3.5 font-semibold text-black transition active:scale-[0.98] disabled:opacity-30"
+          className="btn btn-primary mt-3 w-full py-3.5 disabled:opacity-25"
         >
           Add to tray
         </button>

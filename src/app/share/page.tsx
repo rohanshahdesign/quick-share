@@ -48,6 +48,6 @@ export default function ShareTarget() {
   }, [router]);
 
   return (
-    <div className="flex flex-1 items-center justify-center text-white/70">Adding to your tray…</div>
+    <div className="label flex flex-1 items-center justify-center">Adding to your tray…</div>
   );
 }
