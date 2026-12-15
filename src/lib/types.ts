@@ -49,6 +49,7 @@ export type SessionStatus =
   | "waiting"
   | "connecting"
   | "connected"
+  | "reconnecting"
   | "transferring"
   | "completed"
   | "expired"

@@ -23,6 +23,10 @@ import type { PeerMeta, SessionStatus, ShareItem, Transfer, WireItem } from "./t
 const CHUNK = 64 * 1024;
 const HIGH_WATER = 4 * 1024 * 1024;
 const RELAY_AFTER_MS = 12000;
+/** How long the other phone may be missing from presence before we give up on it. */
+const AWAY_GRACE_MS = 60000;
+/** How long an ICE "disconnected" may last before we renegotiate the route. */
+const ICE_RESTART_AFTER_MS = 3000;
 
 export interface RoomSnapshot {
   status: SessionStatus;
@@ -31,6 +35,10 @@ export interface RoomSnapshot {
   transfers: Transfer[];
   direct: boolean; // data channel open
   relay: boolean; // falling back to signalling relay for small items
+  /** The other phone dropped off presence (backgrounded, network handoff); link may still be fine. */
+  away: boolean;
+  /** We had a direct link and are getting it back. */
+  reconnecting: boolean;
   error?: string;
 }
 
@@ -45,6 +53,8 @@ type Msg =
 interface SignalMsg {
   from: string;
   to: string;
+  /** Polite side asks the offering side to renegotiate the route. */
+  restart?: boolean;
   sdp?: RTCSessionDescriptionInit;
   candidate?: RTCIceCandidateInit;
 }
@@ -65,6 +75,17 @@ export class Room {
   private relayTimer: ReturnType<typeof setTimeout> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
+  private awayTimer: ReturnType<typeof setTimeout> | null = null;
+  private iceTimer: ReturnType<typeof setTimeout> | null = null;
+  private everDirect = false;
+  /** Outgoing files the receiver accepted: resent by themselves after a reconnect. */
+  private accepted = new Set<string>();
+  private onVisible = () => {
+    if (document.visibilityState !== "visible" || this.closed) return;
+    // Back in the foreground: make sure the room still sees us, and the link is up.
+    this.channel?.track(this.snap.me);
+    if (this.snap.peer && !this.snap.away && (!this.pc || ["failed", "closed"].includes(this.pc.connectionState))) this.restartPeer();
+  };
 
   constructor(
     public readonly code: string,
@@ -77,6 +98,8 @@ export class Room {
       transfers: [],
       direct: false,
       relay: false,
+      away: false,
+      reconnecting: false,
     };
   }
 
@@ -94,6 +117,7 @@ export class Room {
   private deriveStatus(s: RoomSnapshot): SessionStatus {
     if (["expired", "full", "error", "creating"].includes(s.status)) return s.status;
     if (!s.peer) return s.transfers.length ? "disconnected" : "waiting";
+    if (s.reconnecting && !s.direct) return "reconnecting";
     if (!s.direct && !s.relay) return "connecting";
     if (s.transfers.some((t) => t.status === "transferring" || t.status === "queued")) return "transferring";
     if (s.transfers.length && s.transfers.every((t) => ["done", "rejected", "failed"].includes(t.status))) return "completed";
@@ -121,11 +145,14 @@ export class Room {
     });
     this.set({ status: "waiting" });
     this.channel.track(this.snap.me);
+    document.addEventListener("visibilitychange", this.onVisible);
     this.touch();
   }
 
   leave() {
     this.closed = true;
+    document.removeEventListener("visibilitychange", this.onVisible);
+    this.clearAway();
     this.teardownPeer();
     this.channel?.close();
     this.channel = null;
@@ -155,11 +182,71 @@ export class Room {
     }
     const other = sorted.find((p) => p.peerId !== me && firstTwo.includes(p.peerId)) ?? null;
     const prev = this.snap.peer;
-    if (other?.peerId === prev?.peerId && other?.joinedAt === prev?.joinedAt) return;
 
+    // Presence only tells us who is in the room. It blips whenever a phone is
+    // backgrounded (Open/Save, the photo picker) or switches networks, so it
+    // must never tear down a direct link that is still working.
+    if (!other) {
+      if (prev && !this.snap.away) {
+        this.set({ away: true });
+        this.awayTimer = setTimeout(() => this.giveUpOnPeer(), AWAY_GRACE_MS);
+      }
+      return;
+    }
+    if (prev && other.peerId === prev.peerId && other.joinedAt === prev.joinedAt) {
+      if (this.snap.away) {
+        this.clearAway();
+        this.set({ away: false });
+        if (!this.pc || ["failed", "closed"].includes(this.pc.connectionState)) this.restartPeer();
+      }
+      return;
+    }
+    // A different phone, or the same one after a reload: start a fresh link.
+    this.clearAway();
     if (prev) this.teardownPeer();
-    this.set({ peer: other });
-    if (other) this.startPeer(other);
+    this.set({ peer: other, away: false, reconnecting: false });
+    this.startPeer(other);
+  }
+
+  private clearAway() {
+    if (this.awayTimer) clearTimeout(this.awayTimer);
+    this.awayTimer = null;
+  }
+
+  /** Gone from presence for a long time: only now do we let the link go, if it's down too. */
+  private giveUpOnPeer() {
+    this.awayTimer = null;
+    if (this.pc?.connectionState === "connected") {
+      this.awayTimer = setTimeout(() => this.giveUpOnPeer(), AWAY_GRACE_MS);
+      return;
+    }
+    this.teardownPeer();
+    this.set({ peer: null, away: false, reconnecting: false });
+  }
+
+  /** Same phone, link lost: build a new one (the offering side sends a new offer). */
+  private restartPeer() {
+    const peer = this.snap.peer;
+    if (!peer || this.closed) return;
+    this.teardownPeer();
+    this.set({ reconnecting: this.everDirect });
+    this.startPeer(peer);
+  }
+
+  /** Renegotiate the network route without dropping the data channel. */
+  private async iceRestart() {
+    const pc = this.pc;
+    if (!pc || pc.signalingState === "closed") return;
+    if (this.polite) {
+      this.signal({ restart: true });
+      return;
+    }
+    try {
+      await pc.setLocalDescription(await pc.createOffer({ iceRestart: true }));
+      this.signal({ sdp: pc.localDescription?.toJSON() });
+    } catch (e) {
+      console.warn("ice restart failed", e);
+    }
   }
 
   // ---- WebRTC ----
@@ -175,7 +262,26 @@ export class Room {
       if (e.candidate) this.signal({ candidate: e.candidate.toJSON() });
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === "failed") this.enableRelay();
+      if (this.pc !== pc) return;
+      const st = pc.connectionState;
+      if (this.iceTimer) clearTimeout(this.iceTimer);
+      this.iceTimer = null;
+      if (st === "connected") {
+        if (this.dc?.readyState === "open") this.set({ direct: true, reconnecting: false });
+      } else if (st === "disconnected") {
+        // Often recovers by itself (a brief Wi-Fi blip); if not, find a new route.
+        this.iceTimer = setTimeout(() => {
+          if (this.pc === pc && pc.connectionState === "disconnected") {
+            this.set({ reconnecting: true });
+            void this.iceRestart();
+          }
+        }, ICE_RESTART_AFTER_MS);
+      } else if (st === "failed") {
+        if (this.everDirect) {
+          this.set({ reconnecting: true });
+          void this.iceRestart();
+        } else this.enableRelay();
+      }
     };
     pc.ondatachannel = (e) => this.attachChannel(e.channel);
 
@@ -205,7 +311,10 @@ export class Room {
 
   private teardownPeer() {
     if (this.relayTimer) clearTimeout(this.relayTimer);
-    this.dc?.close();
+    if (this.iceTimer) clearTimeout(this.iceTimer);
+    const dc = this.dc;
+    this.dc = null; // so its onclose doesn't count as an unexpected drop
+    dc?.close();
     this.pc?.close();
     this.dc = null;
     this.pc = null;
@@ -222,7 +331,7 @@ export class Room {
     });
   }
 
-  private signal(data: { sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit }) {
+  private signal(data: { sdp?: RTCSessionDescriptionInit; candidate?: RTCIceCandidateInit; restart?: boolean }) {
     if (!this.snap.peer) return;
     this.channel?.send("signal", { from: this.snap.me.peerId, to: this.snap.peer.peerId, ...data });
   }
@@ -236,7 +345,9 @@ export class Room {
     }
     const pc = this.pc;
     try {
-      if (m.sdp) {
+      if (m.restart) {
+        if (!this.polite) await this.iceRestart();
+      } else if (m.sdp) {
         await pc.setRemoteDescription(m.sdp);
         if (m.sdp.type === "offer") {
           await pc.setLocalDescription(await pc.createAnswer());
@@ -258,11 +369,17 @@ export class Room {
     dc.bufferedAmountLowThreshold = 1024 * 1024;
     dc.onopen = () => {
       if (this.relayTimer) clearTimeout(this.relayTimer);
-      this.set({ direct: true, relay: false });
+      this.everDirect = true;
+      this.set({ direct: true, relay: false, reconnecting: false });
       this.flushAutoOffer();
+      this.resumeAccepted();
     };
     dc.onclose = () => {
-      if (this.dc === dc) this.set({ direct: false });
+      if (this.dc !== dc) return; // we closed it ourselves
+      // The other side's link went away (it closed, reloaded, or the route died).
+      this.set({ direct: false });
+      if (this.snap.peer && !this.snap.away) this.restartPeer();
+      else this.teardownPeer();
     };
     dc.onmessage = (e) => {
       if (typeof e.data === "string") this.onMessage(JSON.parse(e.data) as Msg);
@@ -340,11 +457,10 @@ export class Room {
         while (offset < file.size) {
           if (dc.readyState !== "open") throw new Error("channel closed");
           if (dc.bufferedAmount > HIGH_WATER) {
+            // Wait for the buffer to drain, or for the link to close under us.
             await new Promise<void>((r) => {
-              dc.onbufferedamountlow = () => {
-                dc.onbufferedamountlow = null;
-                r();
-              };
+              dc.addEventListener("bufferedamountlow", () => r(), { once: true });
+              dc.addEventListener("close", () => r(), { once: true });
             });
           }
           const buf = await file.slice(offset, offset + CHUNK).arrayBuffer();
@@ -365,6 +481,17 @@ export class Room {
     } finally {
       this.sending = false;
     }
+  }
+
+  /** After a reconnect, resend files the receiver already said yes to. */
+  private resumeAccepted() {
+    const again = this.snap.transfers.filter((t) => t.direction === "out" && t.status === "failed" && this.accepted.has(t.item.id));
+    if (!again.length) return;
+    for (const t of again) {
+      this.updateTransfer(t.item.id, "out", { status: "queued", progress: 0 });
+      this.sendQueue.push(t.item.id);
+    }
+    void this.pump();
   }
 
   // ---- receiving ----
@@ -398,6 +525,7 @@ export class Room {
         for (const id of msg.accept) {
           const item = this.outgoing.get(id);
           if (item?.kind === "file") {
+            this.accepted.add(id);
             this.updateTransfer(id, "out", { status: "queued" });
             this.sendQueue.push(id);
           } else {
@@ -407,6 +535,7 @@ export class Room {
         void this.pump();
         break;
       case "start":
+        // Also covers a resend after a reconnect: start over from the first byte.
         this.incoming = { id: msg.id, chunks: [], bytes: 0 };
         this.updateTransfer(msg.id, "in", { status: "transferring", progress: 0 });
         break;

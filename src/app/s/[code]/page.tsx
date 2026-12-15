@@ -55,6 +55,7 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
   const pending = incoming.filter((t) => t.status === "pending");
   const live = !!s.peer && (s.direct || s.relay);
   const anyDone = s.transfers.some((t) => t.status === "done");
+  useWakeLock();
   useEffect(() => {
     if (anyDone) markShared();
   }, [anyDone]);
@@ -104,7 +105,7 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
 
       {!s.peer && !s.transfers.length && <Waiting code={code} />}
 
-      {s.peer && !live && (
+      {s.peer && !live && !s.transfers.length && (
         <div className="flex flex-1 flex-col items-center justify-center gap-5 text-center">
           <div className="relative h-24 w-24">
             <span className="ring ring-fast absolute inset-0 rounded-full border border-paper/40" />
@@ -196,6 +197,7 @@ function statusText(s: RoomSnapshot): string {
     waiting: "Session open",
     connecting: "Connecting",
     connected: s.direct ? "Connected · direct" : "Connected · relay",
+    reconnecting: "Reconnecting…",
     transferring: "Transferring",
     completed: "All done",
     expired: "Expired",
@@ -209,6 +211,7 @@ function statusText(s: RoomSnapshot): string {
 function statusDot(s: RoomSnapshot): string {
   if (s.status === "connected" || s.status === "completed") return "bg-ok";
   if (s.status === "transferring") return "live-dot bg-signal";
+  if (s.status === "reconnecting") return "live-dot bg-mute";
   if (s.status === "disconnected") return "bg-bad";
   return "live-dot bg-mute";
 }
@@ -407,4 +410,32 @@ function CopyButton({ text, className }: { text: string; className: string }) {
       <IconCopy width={15} height={15} /> Copy
     </button>
   );
+}
+
+/**
+ * Keep the screen on while a session is open: a phone that sleeps mid-transfer
+ * suspends the page and drops the link. Re-acquired when the page comes back.
+ */
+function useWakeLock() {
+  useEffect(() => {
+    let lock: { release(): Promise<void> } | null = null;
+    let alive = true;
+    const acquire = async () => {
+      try {
+        const wl = (navigator as any).wakeLock;
+        if (wl && document.visibilityState === "visible") lock = await wl.request("screen");
+        if (!alive) void lock?.release();
+      } catch {
+        /* not supported, or battery saver said no */
+      }
+    };
+    const onVis = () => document.visibilityState === "visible" && void acquire();
+    void acquire();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      alive = false;
+      document.removeEventListener("visibilitychange", onVis);
+      void lock?.release();
+    };
+  }, []);
 }
