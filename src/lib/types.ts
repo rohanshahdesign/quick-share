@@ -71,6 +71,8 @@ export interface Transfer {
   direction: "out" | "in";
   status: TransferStatus;
   progress: number; // 0..1
+  /** Bytes per second while transferring. */
+  rate?: number;
   /** Receiver: object URL of the assembled file. */
   blobUrl?: string;
   at: number;

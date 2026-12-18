@@ -20,8 +20,10 @@ import type { PeerMeta, SessionStatus, ShareItem, Transfer, WireItem } from "./t
  * be relayed over signalling; files need the direct channel.
  */
 
-const CHUNK = 64 * 1024;
-const HIGH_WATER = 4 * 1024 * 1024;
+/** Largest message we send; Chrome's SCTP takes 256 KB, others more. */
+const MAX_CHUNK = 256 * 1024;
+const HIGH_WATER = 16 * 1024 * 1024;
+const LOW_WATER = 4 * 1024 * 1024;
 const RELAY_AFTER_MS = 12000;
 /** How long the other phone may be missing from presence before we give up on it. */
 const AWAY_GRACE_MS = 60000;
@@ -39,6 +41,8 @@ export interface RoomSnapshot {
   away: boolean;
   /** We had a direct link and are getting it back. */
   reconnecting: boolean;
+  /** How the direct link travels: through the local router, across the internet, or a TURN relay. */
+  route: "local" | "internet" | "relay" | null;
   error?: string;
 }
 
@@ -68,7 +72,7 @@ export class Room {
   private outgoing = new Map<string, ShareItem>();
   private sendQueue: string[] = [];
   private sending = false;
-  private incoming: { id: string; chunks: ArrayBuffer[]; bytes: number } | null = null;
+  private incoming: { id: string; chunks: ArrayBuffer[]; bytes: number; t0: number } | null = null;
   private pendingIce: RTCIceCandidateInit[] = [];
   /** Signals that arrived before we noticed the peer in presence. */
   private early: SignalMsg[] = [];
@@ -100,6 +104,7 @@ export class Room {
       relay: false,
       away: false,
       reconnecting: false,
+      route: null,
     };
   }
 
@@ -268,6 +273,7 @@ export class Room {
       this.iceTimer = null;
       if (st === "connected") {
         if (this.dc?.readyState === "open") this.set({ direct: true, reconnecting: false });
+        void this.checkRoute();
       } else if (st === "disconnected") {
         // Often recovers by itself (a brief Wi-Fi blip); if not, find a new route.
         this.iceTimer = setTimeout(() => {
@@ -366,13 +372,14 @@ export class Room {
   private attachChannel(dc: RTCDataChannel) {
     this.dc = dc;
     dc.binaryType = "arraybuffer";
-    dc.bufferedAmountLowThreshold = 1024 * 1024;
+    dc.bufferedAmountLowThreshold = LOW_WATER;
     dc.onopen = () => {
       if (this.relayTimer) clearTimeout(this.relayTimer);
       this.everDirect = true;
       this.set({ direct: true, relay: false, reconnecting: false });
       this.flushAutoOffer();
       this.resumeAccepted();
+      void this.checkRoute();
     };
     dc.onclose = () => {
       if (this.dc !== dc) return; // we closed it ourselves
@@ -391,6 +398,33 @@ export class Room {
     if (this.dc?.readyState === "open") this.dc.send(JSON.stringify(msg));
     else if (this.snap.relay && this.snap.peer)
       this.channel?.send("relay", { to: this.snap.peer.peerId, msg });
+  }
+
+  /**
+   * Which way the bytes actually go, from the selected ICE candidate pair:
+   * "host" on both ends means phone → router → phone on the same network;
+   * a relay candidate means TURN; anything else crosses the internet.
+   */
+  private async checkRoute() {
+    const pc = this.pc;
+    if (!pc) return;
+    try {
+      const stats = await pc.getStats();
+      let pair: any = null;
+      stats.forEach((r: any) => {
+        if (r.type === "transport" && r.selectedCandidatePairId) pair = stats.get(r.selectedCandidatePairId);
+      });
+      if (!pair) stats.forEach((r: any) => {
+        if (r.type === "candidate-pair" && r.nominated && r.state === "succeeded") pair = r;
+      });
+      if (!pair || this.pc !== pc) return;
+      const local = stats.get(pair.localCandidateId)?.candidateType;
+      const remote = stats.get(pair.remoteCandidateId)?.candidateType;
+      const route = local === "relay" || remote === "relay" ? "relay" : local === "host" && remote === "host" ? "local" : "internet";
+      if (route !== this.snap.route) this.set({ route });
+    } catch {
+      /* stats unavailable */
+    }
   }
 
   get canSendFiles() {
@@ -449,11 +483,16 @@ export class Room {
           this.updateTransfer(id, "out", { status: "failed" });
           continue;
         }
-        this.updateTransfer(id, "out", { status: "transferring" });
+        this.updateTransfer(id, "out", { status: "transferring", rate: 0 });
         dc.send(JSON.stringify({ t: "start", id } satisfies Msg));
         const file = item.file;
+        const max = (this.pc?.sctp?.maxMessageSize ?? 0) || 64 * 1024;
+        const chunk = Math.min(MAX_CHUNK, max);
         let offset = 0;
         let lastUi = 0;
+        const t0 = performance.now();
+        // Read the next piece from disk while the current one is going out.
+        let next = file.slice(0, chunk).arrayBuffer();
         while (offset < file.size) {
           if (dc.readyState !== "open") throw new Error("channel closed");
           if (dc.bufferedAmount > HIGH_WATER) {
@@ -463,13 +502,14 @@ export class Room {
               dc.addEventListener("close", () => r(), { once: true });
             });
           }
-          const buf = await file.slice(offset, offset + CHUNK).arrayBuffer();
+          const buf = await next;
+          if (offset + buf.byteLength < file.size) next = file.slice(offset + buf.byteLength, offset + buf.byteLength + chunk).arrayBuffer();
           dc.send(buf);
           offset += buf.byteLength;
           const now = performance.now();
-          if (now - lastUi > 80) {
+          if (now - lastUi > 120) {
             lastUi = now;
-            this.updateTransfer(id, "out", { progress: offset / file.size });
+            this.updateTransfer(id, "out", { progress: offset / file.size, rate: offset / ((now - t0) / 1000) });
             this.touch();
           }
         }
@@ -536,7 +576,7 @@ export class Room {
         break;
       case "start":
         // Also covers a resend after a reconnect: start over from the first byte.
-        this.incoming = { id: msg.id, chunks: [], bytes: 0 };
+        this.incoming = { id: msg.id, chunks: [], bytes: 0, t0: performance.now() };
         this.updateTransfer(msg.id, "in", { status: "transferring", progress: 0 });
         break;
       case "end": {
@@ -571,7 +611,7 @@ export class Room {
     if (now - this.lastChunkUi > 80) {
       this.lastChunkUi = now;
       const t = this.snap.transfers.find((x) => x.item.id === inc.id && x.direction === "in");
-      if (t?.item.size) this.updateTransfer(inc.id, "in", { progress: inc.bytes / t.item.size });
+      if (t?.item.size) this.updateTransfer(inc.id, "in", { progress: inc.bytes / t.item.size, rate: inc.bytes / ((now - inc.t0) / 1000) });
       this.touch();
     }
   }

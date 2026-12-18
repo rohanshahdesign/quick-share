@@ -1,5 +1,6 @@
 "use client";
 
+import { resolveContact, type ContactReading, type WireReading } from "./motion";
 import { createSession, joinSession } from "./sessions";
 import { openChannel, type SignalChannel } from "./signal";
 
@@ -19,7 +20,8 @@ const SETTLE_MS = 750; // wait for late arrivals before deciding
 const HANDSHAKE_MS = 4000;
 
 export type BumpOutcome =
-  | { type: "paired"; code: string; role: "host" | "guest" }
+  /** contact: where the phones touched, in this phone's screen space; null if unclear. */
+  | { type: "paired"; code: string; role: "host" | "guest"; contact: { x: number; y: number } | null; mine: ContactReading | null; theirs: WireReading | null }
   | { type: "none" }
   | { type: "ambiguous" }
   | { type: "failed"; reason: string };
@@ -33,14 +35,23 @@ interface PairMsg {
   from: string;
   to: string;
   code: string;
+  reading: WireReading | null;
 }
+
+interface AckMsg {
+  from: string;
+  to: string;
+  reading: WireReading | null;
+}
+
+const wireOf = (r: ContactReading | null): WireReading | null => (r ? { device: r.device, weight: r.weight, world: r.world } : null);
 
 export class BumpLobby {
   private channel: SignalChannel | null = null;
   private recent: { from: string; nonce: string; at: number }[] = [];
   private echoWaiters = new Map<string, (at: number) => void>();
   private pairWaiters = new Map<string, (msg: PairMsg) => void>();
-  private ackWaiters = new Map<string, () => void>();
+  private ackWaiters = new Map<string, (msg: AckMsg) => void>();
   private busy = false;
 
   constructor(private peerId: string) {}
@@ -59,8 +70,8 @@ export class BumpLobby {
     this.channel.on("pair", (m: PairMsg) => {
       if (m.to === this.peerId) this.pairWaiters.get(m.from)?.(m);
     });
-    this.channel.on("pair-ack", (m: { from: string; to: string }) => {
-      if (m.to === this.peerId) this.ackWaiters.get(m.from)?.();
+    this.channel.on("pair-ack", (m: AckMsg) => {
+      if (m.to === this.peerId) this.ackWaiters.get(m.from)?.(m);
     });
   }
 
@@ -73,7 +84,8 @@ export class BumpLobby {
     return !!this.channel;
   }
 
-  async bump(): Promise<BumpOutcome> {
+  /** reading: this phone's measurement of the impact (null for an on-screen tap). */
+  async bump(readingP: Promise<ContactReading | null> | null = null): Promise<BumpOutcome> {
     if (!this.channel) return { type: "failed", reason: "Not connected" };
     if (this.busy) return { type: "failed", reason: "busy" };
     this.busy = true;
@@ -102,33 +114,36 @@ export class BumpLobby {
       // Consume so a later bump doesn't match the same event again.
       this.recent = this.recent.filter((r) => r.from !== partner);
 
+      // The reading is ready long before this (it needs ~0.2 s; we settled 0.75 s).
+      const reading = readingP ? await readingP : null;
       // Deterministic roles: the lower id hosts the session.
-      return this.peerId < partner ? await this.host(partner) : await this.guest(partner);
+      return this.peerId < partner ? await this.host(partner, reading) : await this.guest(partner, reading);
     } finally {
       this.busy = false;
     }
   }
 
-  private async host(partner: string): Promise<BumpOutcome> {
+  private async host(partner: string, reading: ContactReading | null): Promise<BumpOutcome> {
     const { code } = await createSession();
-    const acked = new Promise<boolean>((resolve) => {
-      const t = setTimeout(() => resolve(false), HANDSHAKE_MS);
-      this.ackWaiters.set(partner, () => {
+    const acked = new Promise<AckMsg | null>((resolve) => {
+      const t = setTimeout(() => resolve(null), HANDSHAKE_MS);
+      this.ackWaiters.set(partner, (m) => {
         clearTimeout(t);
-        resolve(true);
+        resolve(m);
       });
     });
     // Repeat the offer a few times in case the guest is a beat behind.
-    const msg: PairMsg = { from: this.peerId, to: partner, code };
+    const msg: PairMsg = { from: this.peerId, to: partner, code, reading: wireOf(reading) };
     this.channel!.send("pair", msg);
     const resend = setInterval(() => this.channel?.send("pair", msg), 600);
-    const ok = await acked;
+    const ack = await acked;
     clearInterval(resend);
     this.ackWaiters.delete(partner);
-    return ok ? { type: "paired", code, role: "host" } : { type: "failed", reason: "The other phone didn't respond" };
+    if (!ack) return { type: "failed", reason: "The other phone didn't respond" };
+    return { type: "paired", code, role: "host", contact: resolveContact(reading, ack.reading), mine: reading, theirs: ack.reading };
   }
 
-  private async guest(partner: string): Promise<BumpOutcome> {
+  private async guest(partner: string, reading: ContactReading | null): Promise<BumpOutcome> {
     const msg = await new Promise<PairMsg | null>((resolve) => {
       const t = setTimeout(() => resolve(null), HANDSHAKE_MS);
       this.pairWaiters.set(partner, (m) => {
@@ -140,8 +155,8 @@ export class BumpLobby {
     if (!msg) return { type: "failed", reason: "The other phone didn't respond" };
     const res = await joinSession(msg.code);
     if (res !== "ok") return { type: "failed", reason: `Session ${res}` };
-    this.channel!.send("pair-ack", { from: this.peerId, to: partner });
-    return { type: "paired", code: msg.code, role: "guest" };
+    this.channel!.send("pair-ack", { from: this.peerId, to: partner, reading: wireOf(reading) } satisfies AckMsg);
+    return { type: "paired", code: msg.code, role: "guest", contact: resolveContact(reading, msg.reading), mine: reading, theirs: msg.reading };
   }
 }
 

@@ -12,7 +12,7 @@ import { Toaster, toast } from "@/components/Toast";
 import { Wordmark } from "@/components/Wordmark";
 import { BumpLobby } from "@/lib/bump";
 import { tabPeerId } from "@/lib/id";
-import { haptic, motionSupported, onBump, probeMotion, requestMotionPermission, type BumpInfo } from "@/lib/motion";
+import { haptic, motionSupported, onBump, probeMotion, requestMotionPermission, type BumpInfo, type ContactReading, type WireReading } from "@/lib/motion";
 import { useProfile } from "@/lib/profile";
 import { sweepFrom, sweepPage, warmSweep, type SweepFrom } from "@/components/liquid-glass/glass-sweep";
 import { edgePoint, sideOf } from "@/lib/edge";
@@ -35,7 +35,7 @@ export default function Home() {
   const [phase, setPhase] = useState<Phase>("connecting");
   const [sensor, setSensor] = useState<Sensor>("unknown");
   const [message, setMessage] = useState<string>("");
-  const [debug, setDebug] = useState<BumpInfo | null>(null);
+  const [debug, setDebug] = useState<string | null>(null);
   const debugOn = useRef(false);
   const lobby = useRef<BumpLobby | null>(null);
   const orb = useRef<HTMLButtonElement>(null);
@@ -72,37 +72,34 @@ export default function Home() {
   }, [router]);
 
   /**
-   * where: the edge the other phone touched (a wave from that side), or the
-   * circle for an on-screen tap (a ring from under it). The page holds still
-   * while we pair, then the wave gathers and turns it into the session.
+   * reading: this phone's measurement of a physical bump (null for a tap on
+   * the circle). The phones pair and swap readings, agree on the edge they
+   * touched, and only then does the wave gather on that edge and cross into
+   * the session. Unclear, or an on-screen tap: a ring opens from the circle.
    */
   const doBump = useCallback(
-    async (where: { from: SweepFrom; at: Point } | "orb") => {
+    async (reading: Promise<ContactReading | null> | null) => {
       const l = lobby.current;
       if (!l?.connected) return;
       haptic(12);
       setPhase("matching");
-      const pairing = l.bump();
-      let target = "";
-      const work = pairing.then((r) => {
-        if (r.type !== "paired") throw r; // the page is let go, nothing turns
-        target = `/s/${r.code}`;
+      const res = await l.bump(reading);
+      if (res.type === "paired") {
+        const target = `/s/${res.code}`;
         router.prefetch(target);
         haptic([30, 40, 70]);
         setPhase("paired");
-      });
-      // The new page must be there when change resolves (it waits up to 200 ms).
-      const change = () => {
-        router.push(target);
-        return new Promise((r) => setTimeout(r, 180));
-      };
-      const base = where === "orb" ? sweepFrom(orb.current!, "center") : { from: where.from, at: where.at };
-      const played = sweepPage({ ...base, colors: WAVE, work, change });
-      work.catch(() => {});
-
-      const res = await pairing;
-      if (res.type === "paired") {
-        if (!played) router.push(`/s/${res.code}`); // no WebGL / view transitions / reduced motion
+        if (debugOn.current) setDebug(describe(res.contact, res.mine, res.theirs));
+        const where = res.contact && orb.current
+          ? { from: sideOf(res.contact) as SweepFrom, at: edgePoint(res.contact) }
+          : sweepFrom(orb.current!, "center");
+        // The new page must be there when change resolves (it waits up to 200 ms).
+        const change = () => {
+          router.push(target);
+          return new Promise((r) => setTimeout(r, 180));
+        };
+        const played = sweepPage({ ...where, colors: WAVE, work: Promise.resolve(), change });
+        if (!played) router.push(target); // no WebGL / view transitions / reduced motion
         return;
       }
       if (res.type === "failed" && res.reason === "busy") return;
@@ -116,8 +113,8 @@ export default function Home() {
 
   const onPhysicalBump = useCallback(
     (info: BumpInfo) => {
-      if (debugOn.current) setDebug(info);
-      void doBump({ from: sideOf(info.contact), at: edgePoint(info.contact) });
+      if (debugOn.current) setDebug(`bump ${info.strength.toFixed(1)} m/s² · measuring…`);
+      void doBump(info.reading);
     },
     [doBump],
   );
@@ -159,7 +156,7 @@ export default function Home() {
         stopMotion.current = onBump(onPhysicalBump);
       }
     }
-    void doBump("orb");
+    void doBump(null);
   }
 
   async function showQr() {
@@ -294,12 +291,20 @@ export default function Home() {
       </div>
 
       {debug && (
-        <div className="label fixed left-3 top-3 z-[80] rounded-lg bg-black/80 p-2 !normal-case !tracking-normal">
-          bump {debug.strength.toFixed(1)} m/s² · contact x {debug.contact.x.toFixed(2)} y {debug.contact.y.toFixed(2)} ·{" "}
-          {Math.abs(debug.contact.x) > Math.abs(debug.contact.y) ? (debug.contact.x > 0 ? "right edge" : "left edge") : debug.contact.y > 0 ? "bottom edge" : "top edge"}
-        </div>
+        <div className="label fixed left-3 right-3 top-3 z-[80] rounded-lg bg-black/85 p-2 !normal-case !tracking-normal">{debug}</div>
       )}
       <Toaster />
     </>
   );
+}
+
+/** /?debug readout: what each phone measured and what they agreed on. */
+function describe(contact: { x: number; y: number } | null, mine: ContactReading | null, theirs: WireReading | null): string {
+  const f = (v?: { x: number; y: number; z: number } | null) => (v ? `(${v.x.toFixed(2)}, ${v.y.toFixed(2)}, ${v.z.toFixed(2)})` : "—");
+  const fused = !!(mine?.world && theirs?.world);
+  return [
+    `edge: ${contact ? sideOf(contact) : "centre (unclear)"}${fused ? " · agreed by both compasses" : " · own reading only"}`,
+    `me: push ${mine?.weight.toFixed(2) ?? "—"} m/s, dir ${f(mine?.device)}, world ${f(mine?.world)}`,
+    `them: push ${theirs?.weight.toFixed(2) ?? "—"} m/s, world ${f(theirs?.world)}`,
+  ].join("  ·  ");
 }

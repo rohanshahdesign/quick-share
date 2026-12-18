@@ -159,6 +159,12 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
           <TransferList title="Received" list={incoming.filter((t) => t.status !== "pending")} empty={live ? "Nothing yet. What they send lands here for you to accept." : undefined} />
           <TransferList title="Sent" list={outgoing} onRetry={(id) => room.retry(id)} />
 
+          {s.direct && s.route === "internet" && (
+            <p className="text-[12.5px] leading-relaxed text-mute">
+              Going over the internet. On the same Wi‑Fi, files go phone to phone through the router: faster, and no mobile data.
+            </p>
+          )}
+
           {!s.direct && s.relay && (
             <p className="rounded-2xl p-3.5 text-[13px] leading-relaxed text-mute ring-1 ring-line">
               <span className="label mb-1 block !text-paper">Relayed connection</span>
@@ -196,7 +202,7 @@ function statusText(s: RoomSnapshot): string {
     creating: "Starting",
     waiting: "Session open",
     connecting: "Connecting",
-    connected: s.direct ? "Connected · direct" : "Connected · relay",
+    connected: !s.direct ? "Connected · relay" : s.route === "local" ? "Connected · Wi‑Fi direct" : s.route === "internet" ? "Connected · over internet" : s.route === "relay" ? "Connected · relayed" : "Connected · direct",
     reconnecting: "Reconnecting…",
     transferring: "Transferring",
     completed: "All done",
@@ -291,7 +297,11 @@ function TransferBadge({ t, onRetry }: { t: Transfer; onRetry?: (id: string) => 
     case "queued":
       return <span className={`${pill} text-mute ring-1 ring-line`}>Queued</span>;
     case "transferring":
-      return <span className={`${pill} tabular-nums text-paper ring-1 ring-line-strong`}>{Math.round(t.progress * 100)}%</span>;
+      return (
+        <span className={`${pill} tabular-nums text-paper ring-1 ring-line-strong`}>
+          {Math.round(t.progress * 100)}%{t.rate ? ` · ${formatRate(t.rate)}` : ""}
+        </span>
+      );
     case "done":
       return (
         <span className={`${pill} flex items-center gap-1 text-ok ring-1 ring-ok/30`}>
@@ -438,4 +448,9 @@ function useWakeLock() {
       void lock?.release();
     };
   }, []);
+}
+
+function formatRate(bps: number): string {
+  const mb = bps / (1024 * 1024);
+  return mb >= 1 ? `${mb.toFixed(mb >= 10 ? 0 : 1)} MB/s` : `${Math.round(bps / 1024)} KB/s`;
 }
