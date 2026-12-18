@@ -22,8 +22,9 @@ import type { PeerMeta, SessionStatus, ShareItem, Transfer, WireItem } from "./t
 
 /** Largest message we send; Chrome's SCTP takes 256 KB, others more. */
 const MAX_CHUNK = 256 * 1024;
-const HIGH_WATER = 16 * 1024 * 1024;
-const LOW_WATER = 4 * 1024 * 1024;
+// Chrome closes a data channel whose send queue passes 16 MB: stay well under.
+const HIGH_WATER = 8 * 1024 * 1024;
+const LOW_WATER = 2 * 1024 * 1024;
 const RELAY_AFTER_MS = 12000;
 /** How long the other phone may be missing from presence before we give up on it. */
 const AWAY_GRACE_MS = 60000;
