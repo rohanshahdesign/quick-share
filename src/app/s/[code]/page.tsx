@@ -55,6 +55,16 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
   const pending = incoming.filter((t) => t.status === "pending");
   const live = !!s.peer && (s.direct || s.relay);
   const anyDone = s.transfers.some((t) => t.status === "done");
+  // Arrived by bumping: the other phone is on its way, so no QR code. If it
+  // hasn't shown up after 12 s, fall back to the QR code so they can still join.
+  const [viaBump, setViaBump] = useState(false);
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get("via") !== "bump") return;
+    setViaBump(true);
+    const t = setTimeout(() => setViaBump(false), 12000);
+    return () => clearTimeout(t);
+  }, []);
+  const joining = viaBump && !s.peer && !s.transfers.length;
   useWakeLock();
   useEffect(() => {
     if (anyDone) markShared();
@@ -96,14 +106,22 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
               </>
             ) : (
               <>
-                Waiting for <span className="text-faint">someone.</span>
+                {joining ? (
+                  <>
+                    Connecting<span className="text-faint">…</span>
+                  </>
+                ) : (
+                  <>
+                    Waiting for <span className="text-faint">someone.</span>
+                  </>
+                )}
               </>
             )}
           </h1>
         )}
       </section>
 
-      {!s.peer && !s.transfers.length && <Waiting code={code} />}
+      {!s.peer && !s.transfers.length && (joining ? <Joining /> : <Waiting code={code} />)}
 
       {s.peer && !live && !s.transfers.length && (
         <div className="flex flex-1 flex-col items-center justify-center gap-5 text-center">
@@ -220,6 +238,19 @@ function statusDot(s: RoomSnapshot): string {
   if (s.status === "reconnecting") return "live-dot bg-mute";
   if (s.status === "disconnected") return "bg-bad";
   return "live-dot bg-mute";
+}
+
+function Joining() {
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center gap-5 py-8">
+      <div className="relative h-24 w-24">
+        <span className="ring ring-fast absolute inset-0 rounded-full border border-paper/40" />
+        <span className="ring ring-fast ring-2 absolute inset-0 rounded-full border border-paper/25" />
+        <span className="absolute inset-6 rounded-full bg-signal" />
+      </div>
+      <p className="label">Linking the two phones</p>
+    </div>
+  );
 }
 
 function Waiting({ code }: { code: string }) {

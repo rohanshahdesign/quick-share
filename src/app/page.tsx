@@ -85,7 +85,9 @@ export default function Home() {
       setPhase("matching");
       const res = await l.bump(reading);
       if (res.type === "paired") {
-        const target = `/s/${res.code}`;
+        // via=bump: the other phone is already on its way, so the session
+        // screen shows "Connecting…" instead of a QR code while it arrives.
+        const target = `/s/${res.code}?via=bump`;
         router.prefetch(target);
         haptic([30, 40, 70]);
         setPhase("paired");
