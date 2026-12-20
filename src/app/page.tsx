@@ -17,6 +17,7 @@ import { useProfile } from "@/lib/profile";
 import { sweepFrom, sweepPage, warmSweep, type SweepFrom } from "@/components/liquid-glass/glass-sweep";
 import { edgePoint, sideOf } from "@/lib/edge";
 import { createSession } from "@/lib/sessions";
+import { cleanupReceived } from "@/lib/sink";
 import { tray, useTray } from "@/lib/tray";
 
 type Phase = "connecting" | "ready" | "matching" | "none" | "ambiguous" | "failed" | "paired" | "offline";
@@ -61,6 +62,12 @@ export default function Home() {
       cancelled = true;
       l.close();
     };
+  }, []);
+
+  // Received files live on disk until saved; clear any left from sessions that
+  // ended abruptly (closed tab, crash) more than an hour ago.
+  useEffect(() => {
+    void cleanupReceived();
   }, []);
 
   // Warm the sweep's shaders and the session route while idle, so the

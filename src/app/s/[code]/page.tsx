@@ -144,10 +144,10 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
                 </span>
                 {pending.length > 1 && (
                   <div className="flex gap-4">
-                    <button onClick={() => room.decide([], pending.map((t) => t.item.id))} className="label underline-offset-4 active:underline">
+                    <button onClick={() => void accept(room, [], pending.map((t) => t.item.id))} className="label underline-offset-4 active:underline">
                       Decline all
                     </button>
-                    <button onClick={() => room.decide(pending.map((t) => t.item.id), [])} className="label !text-paper underline-offset-4 active:underline">
+                    <button onClick={() => void accept(room, pending.map((t) => t.item.id), [])} className="label !text-paper underline-offset-4 active:underline">
                       Accept all
                     </button>
                   </div>
@@ -160,10 +160,10 @@ function Space({ room, code, onLeave }: { room: Room; code: string; onLeave: () 
                     item={t.item}
                     right={
                       <div className="flex gap-1.5">
-                        <button onClick={() => room.decide([], [t.item.id])} className="btn btn-ghost h-9 w-9" aria-label={`Decline ${t.item.name}`}>
+                        <button onClick={() => void accept(room, [], [t.item.id])} className="btn btn-ghost h-9 w-9" aria-label={`Decline ${t.item.name}`}>
                           <IconX width={16} height={16} />
                         </button>
-                        <button onClick={() => room.decide([t.item.id], [])} className="btn btn-primary h-9 w-9" aria-label={`Accept ${t.item.name}`}>
+                        <button onClick={() => void accept(room, [t.item.id], [])} className="btn btn-primary h-9 w-9" aria-label={`Accept ${t.item.name}`}>
                           <IconCheck width={16} height={16} />
                         </button>
                       </div>
@@ -311,7 +311,13 @@ function TransferList({ title, list, empty, onRetry }: { title: string; list: Tr
               dim={t.status === "rejected"}
               progress={t.status === "transferring" || t.status === "queued" ? t.progress : undefined}
               right={<TransferBadge t={t} onRetry={onRetry} />}
-              footer={t.direction === "in" && t.status === "done" ? <ReceivedActions t={t} /> : undefined}
+              footer={
+                t.direction === "in" && t.status === "done" ? (
+                  <ReceivedActions t={t} />
+                ) : t.status === "failed" && t.note ? (
+                  <p className="text-[12.5px] text-mute">{t.note}</p>
+                ) : undefined
+              }
             />
           ))}
         </div>
@@ -484,4 +490,10 @@ function useWakeLock() {
 function formatRate(bps: number): string {
   const mb = bps / (1024 * 1024);
   return mb >= 1 ? `${mb.toFixed(mb >= 10 ? 0 : 1)} MB/s` : `${Math.round(bps / 1024)} KB/s`;
+}
+
+/** Accept/decline, checking that accepted files fit on this phone first. */
+async function accept(room: Room, yes: string[], no: string[]) {
+  const tooBig = await room.decideChecked(yes, no);
+  if (tooBig.length) toast(`${tooBig[0].name}: ${tooBig[0].reason}`);
 }

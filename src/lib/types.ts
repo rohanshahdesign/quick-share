@@ -73,6 +73,8 @@ export interface Transfer {
   progress: number; // 0..1
   /** Bytes per second while transferring. */
   rate?: number;
+  /** Why it failed, in plain words, when we know. */
+  note?: string;
   /** Receiver: object URL of the assembled file. */
   blobUrl?: string;
   at: number;

@@ -1,7 +1,6 @@
 "use client";
 
 import { randomToken } from "./id";
-import { MAX_FILE_BYTES } from "./config";
 import type { ContactCard, GeoPoint, ShareItem, WireItem } from "./types";
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"']+/i;
@@ -78,10 +77,6 @@ export async function itemsFromFiles(files: FileList | File[]): Promise<{ items:
   for (const file of Array.from(files)) {
     if (file.size === 0) {
       rejected.push({ name: file.name, reason: "File is empty" });
-      continue;
-    }
-    if (file.size > MAX_FILE_BYTES) {
-      rejected.push({ name: file.name, reason: `Larger than ${formatBytes(MAX_FILE_BYTES)}` });
       continue;
     }
     items.push({

@@ -2,6 +2,7 @@
 
 import { INACTIVITY_MS, iceServers } from "./config";
 import { openChannel, type SignalChannel } from "./signal";
+import { canReceive, cleanupReceived, openSink, type Sink } from "./sink";
 import type { PeerMeta, SessionStatus, ShareItem, Transfer, WireItem } from "./types";
 
 /**
@@ -53,7 +54,7 @@ type Msg =
   | { t: "start"; id: string }
   | { t: "end"; id: string }
   | { t: "received"; id: string }
-  | { t: "abort"; id: string };
+  | { t: "abort"; id: string; reason?: string };
 
 interface SignalMsg {
   from: string;
@@ -73,7 +74,11 @@ export class Room {
   private outgoing = new Map<string, ShareItem>();
   private sendQueue: string[] = [];
   private sending = false;
-  private incoming: { id: string; chunks: ArrayBuffer[]; bytes: number; t0: number } | null = null;
+  private incoming: { id: string; sink: Sink; bytes: number; t0: number } | null = null;
+  /** Outgoing files the receiver told us to stop sending. */
+  private cancelled = new Set<string>();
+  /** Prefix for this room's received files on disk, so leaving cleans them up. */
+  private readonly filePrefix = `${Date.now().toString(36)}-`;
   private pendingIce: RTCIceCandidateInit[] = [];
   /** Signals that arrived before we noticed the peer in presence. */
   private early: SignalMsg[] = [];
@@ -164,6 +169,8 @@ export class Room {
     this.channel = null;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     for (const t of this.snap.transfers) if (t.blobUrl) URL.revokeObjectURL(t.blobUrl);
+    this.incoming?.sink.abort();
+    void cleanupReceived(this.filePrefix);
   }
 
   private touch() {
@@ -496,6 +503,7 @@ export class Room {
         let next = file.slice(0, chunk).arrayBuffer();
         while (offset < file.size) {
           if (dc.readyState !== "open") throw new Error("channel closed");
+          if (this.cancelled.has(id)) break;
           if (dc.bufferedAmount > HIGH_WATER) {
             // Wait for the buffer to drain, or for the link to close under us.
             await new Promise<void>((r) => {
@@ -514,6 +522,7 @@ export class Room {
             this.touch();
           }
         }
+        if (this.cancelled.has(id)) continue;
         dc.send(JSON.stringify({ t: "end", id } satisfies Msg));
         this.updateTransfer(id, "out", { progress: 1 });
       }
@@ -536,6 +545,28 @@ export class Room {
   }
 
   // ---- receiving ----
+  /**
+   * Accept/decline incoming items. Files that won't fit on this phone stay
+   * pending and come back in `tooBig`, with the reason, so the UI can say so.
+   */
+  async decideChecked(accept: string[], reject: string[]): Promise<{ name: string; reason: string }[]> {
+    const tooBig: { name: string; reason: string }[] = [];
+    const ok: string[] = [];
+    for (const id of accept) {
+      const t = this.snap.transfers.find((x) => x.item.id === id && x.direction === "in");
+      if (t?.item.kind === "file" && t.item.size) {
+        const r = await canReceive(t.item.size);
+        if (!r.ok) {
+          tooBig.push({ name: t.item.name, reason: r.reason ?? "Not enough space" });
+          continue;
+        }
+      }
+      ok.push(id);
+    }
+    if (ok.length || reject.length) this.decide(ok, reject);
+    return tooBig;
+  }
+
   decide(accept: string[], reject: string[]) {
     const now = this.snap.transfers.map((t) => {
       if (t.direction !== "in") return t;
@@ -575,29 +606,57 @@ export class Room {
         }
         void this.pump();
         break;
-      case "start":
+      case "start": {
         // Also covers a resend after a reconnect: start over from the first byte.
-        this.incoming = { id: msg.id, chunks: [], bytes: 0, t0: performance.now() };
-        this.updateTransfer(msg.id, "in", { status: "transferring", progress: 0 });
+        this.incoming?.sink.abort();
+        const id = msg.id;
+        const size = this.snap.transfers.find((x) => x.item.id === id && x.direction === "in")?.item.size;
+        const sink = openSink(`${this.filePrefix}${id}-${Date.now().toString(36)}`, size ?? Infinity);
+        this.incoming = { id, sink, bytes: 0, t0: performance.now() };
+        sink.failed.catch((e) => {
+          console.warn("receive failed:", (e as Error)?.message ?? e);
+          // Disk full or storage lost: stop the sender and say so.
+          if (this.incoming?.sink !== sink) return;
+          this.incoming = null;
+          const full = /space|quota/i.test(String((e as Error)?.message ?? e));
+          this.updateTransfer(id, "in", { status: "failed", note: full ? "Not enough space on this phone" : "Couldn't save the file" });
+          this.send({ t: "abort", id, reason: full ? "space" : "error" });
+        });
+        this.updateTransfer(id, "in", { status: "transferring", progress: 0 });
         break;
+      }
       case "end": {
         const inc = this.incoming;
         if (!inc || inc.id !== msg.id) break;
-        const t = this.snap.transfers.find((x) => x.item.id === msg.id && x.direction === "in");
-        const blob = new Blob(inc.chunks, { type: t?.item.mime || "application/octet-stream" });
         this.incoming = null;
-        const ok = !t?.item.size || blob.size === t.item.size;
-        this.updateTransfer(msg.id, "in", ok ? { status: "done", progress: 1, blobUrl: URL.createObjectURL(blob) } : { status: "failed" });
-        if (ok) this.send({ t: "received", id: msg.id });
-        navigator.vibrate?.(20);
+        const t = this.snap.transfers.find((x) => x.item.id === msg.id && x.direction === "in");
+        void inc.sink.finish(t?.item.mime || "application/octet-stream").then(
+          (blob) => {
+            const ok = !t?.item.size || blob.size === t.item.size;
+            this.updateTransfer(msg.id, "in", ok ? { status: "done", progress: 1, blobUrl: URL.createObjectURL(blob) } : { status: "failed" });
+            if (ok) this.send({ t: "received", id: msg.id });
+            navigator.vibrate?.(20);
+          },
+          () => this.updateTransfer(msg.id, "in", { status: "failed" }),
+        );
         break;
       }
       case "received":
         this.updateTransfer(msg.id, "out", { status: "done", progress: 1 });
         break;
       case "abort":
-        this.updateTransfer(msg.id, "in", { status: "failed" });
-        if (this.incoming?.id === msg.id) this.incoming = null;
+        // Either side can stop a file: the sender (it failed) or the receiver (no room).
+        if (this.outgoing.has(msg.id)) {
+          this.cancelled.add(msg.id);
+          this.accepted.delete(msg.id);
+          this.updateTransfer(msg.id, "out", { status: "failed", note: msg.reason === "space" ? "Their phone ran out of space" : undefined });
+        } else {
+          this.updateTransfer(msg.id, "in", { status: "failed" });
+          if (this.incoming?.id === msg.id) {
+            this.incoming.sink.abort();
+            this.incoming = null;
+          }
+        }
         break;
     }
   }
@@ -606,8 +665,9 @@ export class Room {
   private onChunk(buf: ArrayBuffer) {
     const inc = this.incoming;
     if (!inc) return;
-    inc.chunks.push(buf);
+    // Count first: handing the buffer to the disk worker empties it.
     inc.bytes += buf.byteLength;
+    inc.sink.write(buf);
     const now = performance.now();
     if (now - this.lastChunkUi > 80) {
       this.lastChunkUi = now;
